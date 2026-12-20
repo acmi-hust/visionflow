@@ -1,11 +1,19 @@
-import type { ExerciseResult, FilterMode, HandResult, ServerFrameResponse } from '../types'
+import type {
+  ExerciseResult,
+  FilterMode,
+  HandExerciseState,
+  HandResult,
+  ServerFrameResponse,
+} from '../types'
 
 export const HEADER_SIZE = 24
 export const FLAG_RETURN_PROCESSED = 1 << 3
 export const FLAG_MAX_HANDS_2 = 1 << 4
 
-const RESP_MAGIC = 0x31524656 // 'VFR1' little-endian
-const RESP_HEADER_SIZE = 68
+const RESP_MAGIC_V1 = 0x31524656 // 'VFR1'
+const RESP_MAGIC_V2 = 0x32524656 // 'VFR2'
+const RESP_HEADER_SIZE_V1 = 68
+const RESP_HEADER_SIZE_V2 = 84
 const RESP_HAND_SIZE = 257
 
 const CODE_TO_HAND_STATE: readonly ExerciseResult['hand_state'][] = [
@@ -18,9 +26,14 @@ const CODE_TO_HANDEDNESS = ['Unknown', 'Left', 'Right'] as const
 const CODE_TO_MIME = [null, 'image/jpeg', 'image/webp'] as const
 
 export function unpackBinaryResult(buffer: ArrayBuffer): ServerFrameResponse | null {
-  if (buffer.byteLength < RESP_HEADER_SIZE) return null
+  if (buffer.byteLength < RESP_HEADER_SIZE_V1) return null
   const view = new DataView(buffer)
-  if (view.getUint32(0, true) !== RESP_MAGIC) return null
+  const magic = view.getUint32(0, true)
+  const isV2 = magic === RESP_MAGIC_V2
+  if (!isV2 && magic !== RESP_MAGIC_V1) return null
+
+  const headerSize = isV2 ? RESP_HEADER_SIZE_V2 : RESP_HEADER_SIZE_V1
+  if (buffer.byteLength < headerSize) return null
 
   const seq = view.getUint32(4, true)
   const client_send_ms = view.getFloat64(8, true)
@@ -46,7 +59,37 @@ export function unpackBinaryResult(buffer: ArrayBuffer): ServerFrameResponse | n
   const frameMimeCode = view.getUint8(63)
   const frameByteLen = view.getUint32(64, true)
 
-  let offset = RESP_HEADER_SIZE
+  const primaryState: HandExerciseState = {
+    hand_state: CODE_TO_HAND_STATE[handStateCode] ?? 'NO_HAND',
+    openness,
+    rep_count,
+    tracking_valid,
+  }
+
+  let left: HandExerciseState = primaryState
+  let right: HandExerciseState = {
+    hand_state: 'NO_HAND',
+    openness: 0,
+    rep_count: 0,
+    tracking_valid: false,
+  }
+
+  if (isV2) {
+    left = {
+      hand_state: CODE_TO_HAND_STATE[view.getUint8(68)] ?? 'NO_HAND',
+      tracking_valid: view.getUint8(69) === 1,
+      rep_count: view.getUint16(70, true),
+      openness: view.getFloat32(72, true),
+    }
+    right = {
+      hand_state: CODE_TO_HAND_STATE[view.getUint8(76)] ?? 'NO_HAND',
+      tracking_valid: view.getUint8(77) === 1,
+      rep_count: view.getUint16(78, true),
+      openness: view.getFloat32(80, true),
+    }
+  }
+
+  let offset = headerSize
   const hands: HandResult[] = []
   for (let h = 0; h < numHands; h++) {
     if (offset + RESP_HAND_SIZE > buffer.byteLength) break
@@ -82,10 +125,9 @@ export function unpackBinaryResult(buffer: ArrayBuffer): ServerFrameResponse | n
     client_send_ms,
     hands,
     exercise: {
-      hand_state: CODE_TO_HAND_STATE[handStateCode] ?? 'NO_HAND',
-      openness,
-      rep_count,
-      tracking_valid,
+      ...primaryState,
+      left,
+      right,
     },
     timings_ms: { decode, preprocess, inference, encode, total },
     server: {

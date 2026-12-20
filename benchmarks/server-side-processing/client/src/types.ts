@@ -4,7 +4,7 @@ export type PacingMode = 'adaptive' | 'fixed'
 export type ImageFormat = 'jpeg' | 'webp'
 export type TransportMode = 'webrtc' | 'websocket'
 
-export const BENCHMARK_ITERATION = 'v6.2-3d-angle-eval'
+export const BENCHMARK_ITERATION = 'v6.3-dual-hand-counter'
 
 export interface HandResult {
   handedness: string
@@ -12,11 +12,16 @@ export interface HandResult {
   landmarks: [number, number, number][]
 }
 
-export interface ExerciseResult {
+export interface HandExerciseState {
   hand_state: 'OPEN' | 'CLOSED' | 'PARTIAL' | 'NO_HAND'
   openness: number
   rep_count: number
   tracking_valid: boolean
+}
+
+export interface ExerciseResult extends HandExerciseState {
+  left: HandExerciseState
+  right: HandExerciseState
 }
 
 export interface ServerTimingsMs {

@@ -131,7 +131,7 @@ function drawHands(
     const mapX = (nx: number) => (mirror ? (1 - nx) * width : nx * width)
     const mapY = (ny: number) => ny * height
 
-    const strokeColor = hIdx === 0 ? '#2dd4bf' : '#38bdf8'
+    const strokeColor = hand.handedness === 'Right' ? '#38bdf8' : '#2dd4bf'
 
     // Connections
     ctx.strokeStyle = strokeColor
@@ -178,13 +178,18 @@ function drawExerciseHud(
   ex: ExerciseResult,
   width: number
 ): void {
-  const pad = 12
-  const panelW = 196
-  const panelH = 66
+  const pad = 10
+  const panelW = Math.min(220, width - pad * 2)
+  const showDual =
+    ex.left.tracking_valid ||
+    ex.right.tracking_valid ||
+    ex.left.rep_count > 0 ||
+    ex.right.rep_count > 0
+  const panelH = showDual ? 104 : 64
   const x = width - panelW - pad
   const y = pad
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)'
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.80)'
   ctx.strokeStyle = ex.tracking_valid
     ? 'rgba(45, 212, 191, 0.55)'
     : 'rgba(148, 163, 184, 0.35)'
@@ -194,33 +199,47 @@ function drawExerciseHud(
   ctx.stroke()
 
   ctx.textAlign = 'left'
-  ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif'
+  ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif'
   ctx.fillStyle = '#94a3b8'
-  ctx.fillText('HAND OPEN–CLOSE', x + 10, y + 18)
+  ctx.fillText('HAND OPEN–CLOSE (L / R)', x + 10, y + 16)
 
-  ctx.font = '700 16px ui-monospace, SFMono-Regular, monospace'
-  ctx.fillStyle =
-    ex.hand_state === 'OPEN'
-      ? '#2dd4bf'
-      : ex.hand_state === 'CLOSED'
-        ? '#f59e0b'
-        : '#cbd5e1'
-  ctx.fillText(ex.hand_state, x + 10, y + 39)
+  const rows = [
+    { label: 'L', accent: '#2dd4bf', data: ex.left, yOff: y + 34 },
+    { label: 'R', accent: '#38bdf8', data: ex.right, yOff: y + 72 },
+  ]
 
-  ctx.textAlign = 'right'
-  ctx.fillStyle = '#f8fafc'
-  ctx.fillText(`Reps: ${ex.rep_count}`, x + panelW - 10, y + 39)
+  for (const row of rows) {
+    if (!showDual && row.label === 'R') continue
+    const d = row.data
 
-  // Openness bar
-  const barX = x + 10
-  const barY = y + 48
-  const barW = panelW - 20
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.25)'
-  roundRect(ctx, barX, barY, barW, 8, 4)
-  ctx.fill()
-  ctx.fillStyle = '#2dd4bf'
-  roundRect(ctx, barX, barY, Math.max(4, barW * ex.openness), 8, 4)
-  ctx.fill()
+    ctx.textAlign = 'left'
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, monospace'
+    ctx.fillStyle = row.accent
+    ctx.fillText(row.label, x + 10, row.yOff)
+
+    ctx.fillStyle =
+      d.hand_state === 'OPEN'
+        ? '#2dd4bf'
+        : d.hand_state === 'CLOSED'
+          ? '#f59e0b'
+          : '#94a3b8'
+    ctx.fillText(d.hand_state, x + 28, row.yOff)
+
+    ctx.textAlign = 'right'
+    ctx.fillStyle = '#f8fafc'
+    ctx.fillText(`Reps: ${d.rep_count}`, x + panelW - 10, row.yOff)
+
+    // Openness bar
+    const barX = x + 10
+    const barY = row.yOff + 7
+    const barW = panelW - 20
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)'
+    roundRect(ctx, barX, barY, barW, 6, 3)
+    ctx.fill()
+    ctx.fillStyle = row.accent
+    roundRect(ctx, barX, barY, Math.max(3, barW * d.openness), 6, 3)
+    ctx.fill()
+  }
 }
 
 function roundRect(

@@ -16,6 +16,8 @@ const {
   serverInfo,
   webpSupported,
   detectedHandsCount,
+  leftRepCount,
+  rightRepCount,
   repCount,
   config,
   isStreaming,
@@ -110,6 +112,8 @@ const {
           :is-streaming="isStreaming"
           :config="config"
           :detected-hands-count="detectedHandsCount"
+          :left-rep-count="leftRepCount"
+          :right-rep-count="rightRepCount"
           :rep-count="repCount"
           @mount-elements="bindMediaElements"
           @start-camera="startCamera"

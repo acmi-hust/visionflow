@@ -54,12 +54,13 @@ def _draw_annotations(
 ) -> np.ndarray:
     h, w = bgr.shape[:2]
 
-    # Draw 21 hand landmarks
-    for h_idx, hand in enumerate(hands):
+    # Draw 21 hand landmarks (color-coded by handedness: Left=Teal, Right=Sky)
+    for hand in hands:
         lms = hand.get("landmarks") or []
         if len(lms) < 21:
             continue
-        color = (191, 212, 45) if h_idx == 0 else (248, 189, 56)  # BGR teal / sky
+        is_right = hand.get("handedness") == "Right"
+        color = (248, 189, 56) if is_right else (191, 212, 45)  # BGR sky / teal
         pts = [(int(lm[0] * w), int(lm[1] * h)) for lm in lms]
         for a, b in HAND_CONNECTIONS:
             cv2.line(bgr, pts[a], pts[b], color, 2, cv2.LINE_AA)
@@ -68,16 +69,27 @@ def _draw_annotations(
             c = (11, 158, 245) if idx in FINGERTIPS else (255, 255, 255)
             cv2.circle(bgr, pt, r, c, -1, cv2.LINE_AA)
 
-    # Top diagnostic strip
+    # Top diagnostic strip with independent Left / Right state & reps
     cv2.rectangle(bgr, (0, 0), (w, 22), (15, 23, 42), -1)
-    state = exercise.get("hand_state", "NO_HAND")
-    openness = float(exercise.get("openness", 0.0))
-    reps = int(exercise.get("rep_count", 0))
+    left_ex = exercise.get("left")
+    right_ex = exercise.get("right")
     infer_ms = float(timings_ms.get("inference", 0.0))
-    text = (
-        f"{transport.upper()} {w}x{h} #{seq} | "
-        f"{state} ({openness:.2f}) R:{reps} | AI:{infer_ms:.1f}ms"
-    )
+    if left_ex and right_ex:
+        l_st = left_ex.get("hand_state", "NO_HAND")[:4]
+        r_st = right_ex.get("hand_state", "NO_HAND")[:4]
+        text = (
+            f"L:{l_st}({left_ex.get('openness', 0):.2f})#{left_ex.get('rep_count', 0)} "
+            f"R:{r_st}({right_ex.get('openness', 0):.2f})#{right_ex.get('rep_count', 0)} "
+            f"AI:{infer_ms:.0f}ms"
+        )
+    else:
+        state = exercise.get("hand_state", "NO_HAND")
+        openness = float(exercise.get("openness", 0.0))
+        reps = int(exercise.get("rep_count", 0))
+        text = (
+            f"{transport.upper()} {w}x{h} #{seq} | "
+            f"{state} ({openness:.2f}) R:{reps} | AI:{infer_ms:.1f}ms"
+        )
     cv2.putText(
         bgr,
         text,

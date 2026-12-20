@@ -26,9 +26,10 @@ from mediapipe.tasks.python import vision
 HEADER_STRUCT = struct.Struct("<IdIHHI")
 HEADER_SIZE = HEADER_STRUCT.size
 
-# Server -> Client binary response header ("VFR1"): little-endian 68 bytes
-RESP_MAGIC = 0x31524656  # 'VFR1'
-RESP_HEADER_STRUCT = struct.Struct("<IId5f4fHBBHfBBI")
+# Server -> Client binary response header ("VFR2"): little-endian 84 bytes
+# Adds per-hand Left & Right exercise state (state, valid, reps, openness) at bytes 68..83
+RESP_MAGIC = 0x32524656  # 'VFR2'
+RESP_HEADER_STRUCT = struct.Struct("<IId5f4fHBBHfBBIBBHfBBHf")
 RESP_HAND_STRUCT = struct.Struct("<Bf63f")
 
 HAND_STATE_TO_CODE = {
@@ -231,7 +232,8 @@ class HandSessionProcessor:
         self._lock = threading.Lock()
         self._last_ts_ms = 0
         self._closed = False
-        self._counter = OpenCloseCounter()
+        self._left_counter = OpenCloseCounter()
+        self._right_counter = OpenCloseCounter()
         self._clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
         self._landmarker = self._create_landmarker(max_hands)
 
@@ -250,7 +252,8 @@ class HandSessionProcessor:
 
     def reset_reps(self) -> None:
         with self._lock:
-            self._counter.reset()
+            self._left_counter.reset()
+            self._right_counter.reset()
 
     def close(self) -> None:
         with self._lock:
@@ -338,10 +341,39 @@ class HandSessionProcessor:
 
             # Keep deterministic hand ordering across frames (prevents Left/Right swap jitter)
             hands.sort(key=lambda h: h["handedness"])
-            primary_landmarks = hands[0]["landmarks"] if hands else None
-            exercise = self._counter.update(
-                primary_landmarks, int(bgr.shape[1]), int(bgr.shape[0])
-            )
+
+            left_lms: list[list[float]] | None = None
+            right_lms: list[list[float]] | None = None
+            unassigned: list[dict[str, Any]] = []
+            for h_item in hands:
+                if h_item["handedness"] == "Left" and left_lms is None:
+                    left_lms = h_item["landmarks"]
+                elif h_item["handedness"] == "Right" and right_lms is None:
+                    right_lms = h_item["landmarks"]
+                else:
+                    unassigned.append(h_item)
+            for h_item in unassigned:
+                if left_lms is None:
+                    h_item["handedness"] = "Left"
+                    left_lms = h_item["landmarks"]
+                elif right_lms is None:
+                    h_item["handedness"] = "Right"
+                    right_lms = h_item["landmarks"]
+
+            fw, fh = int(bgr.shape[1]), int(bgr.shape[0])
+            left_ex = self._left_counter.update(left_lms, fw, fh)
+            right_ex = self._right_counter.update(right_lms, fw, fh)
+
+            # Aggregate summary (for single-hand compatibility + total reps)
+            primary_ex = left_ex if left_ex["tracking_valid"] else right_ex
+            exercise = {
+                "hand_state": primary_ex["hand_state"],
+                "openness": primary_ex["openness"],
+                "rep_count": left_ex["rep_count"] + right_ex["rep_count"],
+                "tracking_valid": bool(left_ex["tracking_valid"] or right_ex["tracking_valid"]),
+                "left": left_ex,
+                "right": right_ex,
+            }
 
         t_infer = time.perf_counter()
 
@@ -431,6 +463,14 @@ def pack_binary_result(result: dict[str, Any], server_snap: dict[str, Any]) -> b
     num_hands = min(len(hands), 255)
     frame_mime_code = 1 if frame_bytes else 0  # 1 = image/jpeg
 
+    left_ex = exercise.get("left") or exercise
+    right_ex = exercise.get("right") or {
+        "hand_state": "NO_HAND",
+        "tracking_valid": False,
+        "rep_count": 0,
+        "openness": 0.0,
+    }
+
     header = RESP_HEADER_STRUCT.pack(
         RESP_MAGIC,
         int(result["seq"]),
@@ -452,6 +492,14 @@ def pack_binary_result(result: dict[str, Any], server_snap: dict[str, Any]) -> b
         num_hands,
         frame_mime_code,
         len(frame_bytes),
+        HAND_STATE_TO_CODE.get(left_ex["hand_state"], 0),
+        1 if left_ex["tracking_valid"] else 0,
+        int(left_ex["rep_count"]),
+        float(left_ex["openness"]),
+        HAND_STATE_TO_CODE.get(right_ex["hand_state"], 0),
+        1 if right_ex["tracking_valid"] else 0,
+        int(right_ex["rep_count"]),
+        float(right_ex["openness"]),
     )
 
     parts = [header]

@@ -27,6 +27,8 @@ export function useBenchmarkSession() {
   const serverInfo = ref<ServerInfo | null>(null)
   const webpSupported = ref(false)
   const detectedHandsCount = ref(0)
+  const leftRepCount = ref(0)
+  const rightRepCount = ref(0)
   const repCount = ref(0)
 
   const benchmarkDurationS = ref(20)
@@ -94,11 +96,15 @@ export function useBenchmarkSession() {
         res.processed_frame_mime
       )
       detectedHandsCount.value = res.hands.length
+      leftRepCount.value = res.exercise.left.rep_count
+      rightRepCount.value = res.exercise.right.rep_count
       repCount.value = res.exercise.rep_count
       // ACK-driven pacing: immediately wake pipeline for the next frame
       pipeline.notifyReadyToSend()
     },
     onRepsReset() {
+      leftRepCount.value = 0
+      rightRepCount.value = 0
       repCount.value = 0
     },
     onRecordingSaved(info) {
@@ -131,12 +137,16 @@ export function useBenchmarkSession() {
         res.processed_frame_mime
       )
       detectedHandsCount.value = res.hands.length
+      leftRepCount.value = res.exercise.left.rep_count
+      rightRepCount.value = res.exercise.right.rep_count
       repCount.value = res.exercise.rep_count
     },
     onUplinkBytes(nowPerfMs, deltaBytes) {
       tracker.recordWebRtcUplinkBytes(nowPerfMs, deltaBytes)
     },
     onRepsReset() {
+      leftRepCount.value = 0
+      rightRepCount.value = 0
       repCount.value = 0
     },
     onRecordingSaved(info) {
@@ -231,11 +241,9 @@ export function useBenchmarkSession() {
   }
 
   function resetReps(): void {
-    if (config.transport === 'webrtc') {
-      webrtcClient.sendJson({ type: 'reset_reps' })
-    } else {
-      wsClient.sendJson({ type: 'reset_reps' })
-    }
+    sendControl({ type: 'reset_reps' })
+    leftRepCount.value = 0
+    rightRepCount.value = 0
     repCount.value = 0
   }
 
@@ -388,6 +396,8 @@ export function useBenchmarkSession() {
     serverInfo,
     webpSupported,
     detectedHandsCount,
+    leftRepCount,
+    rightRepCount,
     repCount,
     config,
     isStreaming,

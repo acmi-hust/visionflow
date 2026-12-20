@@ -7,6 +7,8 @@ defineProps<{
   isStreaming: boolean
   config: StreamConfig
   detectedHandsCount: number
+  leftRepCount: number
+  rightRepCount: number
   repCount: number
 }>()
 
@@ -72,8 +74,10 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-      <div>
-        Hand Open–Close Reps: <strong class="font-mono text-slate-100">{{ repCount }}</strong>
+      <div class="flex items-center gap-3 font-mono">
+        <span><strong class="text-teal-300">Left:</strong> <strong class="text-slate-100">{{ leftRepCount }}</strong></span>
+        <span><strong class="text-sky-300">Right:</strong> <strong class="text-slate-100">{{ rightRepCount }}</strong></span>
+        <span class="text-slate-500">(Total: {{ repCount }})</span>
       </div>
       <div class="flex items-center gap-2">
         <button
