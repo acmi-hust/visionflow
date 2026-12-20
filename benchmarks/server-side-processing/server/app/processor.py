@@ -83,19 +83,47 @@ def parse_frame_packet(payload: bytes) -> tuple[FrameHeader, bytes]:
 
 
 class OpenCloseCounter:
-    """Lightweight BRD §3.4 Hand Open-Close state machine with EMA smoothing & hysteresis."""
+    """BRD §3.4 Hand Open-Close evaluator using rotation-invariant 3D finger extension angles.
+
+    Combines 3D PIP/MCP joint extension angles (robust to hand tilt, pitch, and
+    rotation) with 3D tip-to-wrist ratio, EMA smoothing, and hysteresis.
+    """
+
+    # Finger joint chains: (MCP, PIP, DIP, TIP) for Index, Middle, Ring, Pinky
+    FINGER_CHAINS: tuple[tuple[int, int, int, int], ...] = (
+        (5, 6, 7, 8),
+        (9, 10, 11, 12),
+        (13, 14, 15, 16),
+        (17, 18, 19, 20),
+    )
 
     def __init__(self) -> None:
-        self._ema_ratio: float | None = None
+        self._ema_openness: float | None = None
         self._state: str = "NO_HAND"
         self._phase: str = "IDLE"  # IDLE -> OPEN -> CLOSED (counts rep on reopen)
         self.rep_count: int = 0
 
     def reset(self) -> None:
-        self._ema_ratio = None
+        self._ema_openness = None
         self._state = "NO_HAND"
         self._phase = "IDLE"
         self.rep_count = 0
+
+    @staticmethod
+    def _vec_cos(
+        a: tuple[float, float, float],
+        b: tuple[float, float, float],
+        c: tuple[float, float, float],
+    ) -> float:
+        """Cosine of continuation angle between segment (a->b) and (b->c).
+        +1.0 = completely straight finger (180 deg); -1.0 = folded back (0 deg)."""
+        v1x, v1y, v1z = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+        v2x, v2y, v2z = c[0] - b[0], c[1] - b[1], c[2] - b[2]
+        n1 = math.sqrt(v1x * v1x + v1y * v1y + v1z * v1z)
+        n2 = math.sqrt(v2x * v2x + v2y * v2y + v2z * v2z)
+        if n1 < 1e-6 or n2 < 1e-6:
+            return 0.0
+        return max(-1.0, min(1.0, (v1x * v2x + v1y * v2y + v1z * v2z) / (n1 * n2)))
 
     def update(
         self,
@@ -113,13 +141,17 @@ class OpenCloseCounter:
                 "tracking_valid": False,
             }
 
+        # Convert to aspect-corrected 3D space (MediaPipe z shares x scale)
         sx = float(max(1, frame_w))
         sy = float(max(1, frame_h))
-        wrist = landmarks[0]
-        middle_mcp = landmarks[9]
-        palm_scale = math.hypot(
-            (middle_mcp[0] - wrist[0]) * sx,
-            (middle_mcp[1] - wrist[1]) * sy,
+        pts = [(lm[0] * sx, lm[1] * sy, lm[2] * sx) for lm in landmarks]
+
+        wrist = pts[0]
+        middle_mcp = pts[9]
+        palm_scale = math.sqrt(
+            (middle_mcp[0] - wrist[0]) ** 2
+            + (middle_mcp[1] - wrist[1]) ** 2
+            + (middle_mcp[2] - wrist[2]) ** 2
         )
         if palm_scale < 1e-4:
             self._state = "NO_HAND"
@@ -130,33 +162,52 @@ class OpenCloseCounter:
                 "tracking_valid": False,
             }
 
-        tip_indices = (8, 12, 16, 20)
+        # 1. Rotation-invariant 3D finger straightness across all 4 fingers
+        finger_scores: list[float] = []
+        for mcp, pip, dip, tip in self.FINGER_CHAINS:
+            # Continuity at MCP (wrist->mcp->pip) and PIP (mcp->pip->tip)
+            c_mcp = self._vec_cos(wrist, pts[mcp], pts[pip])
+            c_pip = self._vec_cos(pts[mcp], pts[pip], pts[tip])
+            c_dip = self._vec_cos(pts[pip], pts[dip], pts[tip])
+            # Straight finger: c ~ +0.85..+1.0; curled fist: c_pip/c_mcp ~ -0.7..+0.2
+            avg_cos = 0.35 * c_mcp + 0.45 * c_pip + 0.20 * c_dip
+            # Map cos [-0.25 .. +0.85] -> [0.0 .. 1.0]
+            score = max(0.0, min(1.0, (avg_cos + 0.25) / 1.10))
+            finger_scores.append(score)
+
+        angle_openness = sum(finger_scores) / len(finger_scores)
+
+        # 2. Secondary 3D tip-to-wrist ratio (calibrated for natural open palms ~1.62+)
         avg_tip_dist = sum(
-            math.hypot(
-                (landmarks[i][0] - wrist[0]) * sx,
-                (landmarks[i][1] - wrist[1]) * sy,
+            math.sqrt(
+                (pts[tip][0] - wrist[0]) ** 2
+                + (pts[tip][1] - wrist[1]) ** 2
+                + (pts[tip][2] - wrist[2]) ** 2
             )
-            for i in tip_indices
-        ) / len(tip_indices)
+            for _, _, _, tip in self.FINGER_CHAINS
+        ) / len(self.FINGER_CHAINS)
         ratio = avg_tip_dist / palm_scale
+        ratio_openness = max(0.0, min(1.0, (ratio - 1.00) / 0.70))
 
-        # EMA smoothing to suppress landmark jitter
-        alpha = 0.45
-        if self._ema_ratio is None:
-            self._ema_ratio = ratio
+        # Blend 75% 3D joint angles (rotation-invariant) + 25% 3D tip extension ratio
+        raw_openness = 0.75 * angle_openness + 0.25 * ratio_openness
+
+        # Responsive EMA smoothing (fast transition, still filters single-frame noise)
+        alpha = 0.55
+        if self._ema_openness is None:
+            self._ema_openness = raw_openness
         else:
-            self._ema_ratio = alpha * ratio + (1.0 - alpha) * self._ema_ratio
+            self._ema_openness = alpha * raw_openness + (1.0 - alpha) * self._ema_openness
 
-        # Map ratio [1.05 .. 1.95] -> [0.0 .. 1.0]
-        openness = max(0.0, min(1.0, (self._ema_ratio - 1.05) / 0.90))
+        openness = max(0.0, min(1.0, self._ema_openness))
 
-        # Hysteresis thresholds
-        if self._ema_ratio >= 1.72:
+        # Clean hysteresis thresholds on normalized [0..1] openness
+        if openness >= 0.72:
             self._state = "OPEN"
             if self._phase == "CLOSED":
                 self.rep_count += 1
             self._phase = "OPEN"
-        elif self._ema_ratio <= 1.24:
+        elif openness <= 0.35:
             self._state = "CLOSED"
             if self._phase == "OPEN":
                 self._phase = "CLOSED"
@@ -285,6 +336,8 @@ class HandSessionProcessor:
                     }
                 )
 
+            # Keep deterministic hand ordering across frames (prevents Left/Right swap jitter)
+            hands.sort(key=lambda h: h["handedness"])
             primary_landmarks = hands[0]["landmarks"] if hands else None
             exercise = self._counter.update(
                 primary_landmarks, int(bgr.shape[1]), int(bgr.shape[0])

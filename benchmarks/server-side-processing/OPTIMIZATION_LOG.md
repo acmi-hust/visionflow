@@ -189,6 +189,23 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
   - Đặt `videoTrack.contentHint = 'detail'`, nâng `maxBitrate` lên `1.2 Mbps` và hạ độ phân giải `scaleResolutionDownBy` xuống `~360px` để tập trung bitrate vào độ sắc nét của ngón tay.
   - Sửa `OpenCloseCounter.update()` nhân tọa độ `(x, y)` với kích thước pixel thực `(frame_w, frame_h)` để ngưỡng Open/Close bất biến theo mọi tỷ lệ khung hình (4:3, 16:9, portrait).
 
+### Kết quả đo `v6.1` kèm video MP4 ghi hình trên server (Mobile iPhone iOS 18.7 → `hiep-macbook16`, `270×360` portrait)
+
+| Lần đo | Cấu hình (`v6.1`, WebRTC UDP, ghi MP4 nền `0 dropped`) | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Up / Down (KB/s) | Clip MP4 server |
+| ---: | :--- | ---: | ---: | ---: | ---: | :--- |
+| **#15** | **WebRTC — 1 tay** (`h1.mp4`, 235 frame) | **11.8** | **53.1 / 51.6 / 70.2** (-17% avg / **-44% p95**) | **42.4** / **10.3** | **56.4 / 3.7** | `828.3 KB` (0 drop) |
+| **#16** | **WebRTC — 2 tay** (`h2.mp4`, 228 frame) | **11.4** | **74.6 / 62.7 / 138.8** | 55.2 / 19.0 | **94.5 / 6.2** | `1,007.0 KB` (0 drop) |
+
+### Chẩn đoán từ video server & Nâng cấp `v6.2-3d-angle-eval` (Góc gập ngón tay 3D theo BRD §3.4)
+- **Phân tích trực quan 2 clip `h1.mp4` và `h2.mp4`:**
+  - Hình ảnh WebRTC `270×360` và 21 điểm landmarks của MediaPipe **rất sắc nét và chính xác** ở mọi khung hình — nguyên nhân thực sự khiến trạng thái `OPEN` bị nhận chậm hoặc mất khi nghiêng tay nằm ở **công thức tỷ lệ 2D `tip/palm >= 1.72` cũ** (khi bàn tay mở tự nhiên hoặc hơi xoay/nghiêng góc, tỷ lệ 2D bị thu ngắn chiếu xuống `0.65–0.74`, kẹt ở `PARTIAL` và bỏ sót rep: chỉ đếm được `5/6` rep ở `h1.mp4` và `3/9` rep ở `h2.mp4`).
+- **Khắc phục (`v6.2-3d-angle-eval`, `server/app/processor.py`):**
+  1. Thay công thức tỷ lệ 2D bằng **góc duỗi khớp ngón tay 3D (MCP–PIP–DIP–TIP)** kết hợp 75% góc khớp 3D + 25% tỷ lệ duỗi 3D theo đúng BRD §3.4 (*"Góc gập ngón tay, trạng thái Open/Close"*), bất biến hoàn toàn với góc xoay/nghiêng bàn tay.
+  2. Sắp xếp cố định thứ tự bàn tay theo `handedness` để tránh đảo tay trái/phải giữa các frame khi theo dõi 2 tay.
+- **Kiểm chứng phát lại trên chính 2 video đã ghi (`h1.mp4` & `h2.mp4`):**
+  - `h1.mp4` (1 tay, 235 frame): từ `5` rep (nhiều đoạn đầu kẹt `PARTIAL`) → **`6/6` rep** (`169 OPEN` với độ mở `0.97–1.00`, `40 CLOSED`, chỉ `26 PARTIAL` chuyển tiếp).
+  - `h2.mp4` (2 tay, 228 frame): từ **`3` rep** (bỏ sót 6 rep!) → **`9/9` rep** (`144 OPEN`, `47 CLOSED`, `37 PARTIAL`).
+
 ---
 
 ## Tổng kết bài học rút ra cho quyết định kiến trúc Tuần 1
