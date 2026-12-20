@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+server/models/*.task
+server/models/*.tmp
+server/data/
+server/.env*
+certs/
+.DS_Store
+*.log
