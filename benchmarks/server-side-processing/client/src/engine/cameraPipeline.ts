@@ -72,6 +72,10 @@ export class CameraPipeline {
     return this.active
   }
 
+  getMediaStream(): MediaStream | null {
+    return this.stream
+  }
+
   async start(): Promise<void> {
     this.stop()
 
@@ -262,6 +266,8 @@ export class CameraPipeline {
   private startSendLoop(): void {
     this.stopSendLoop()
     const cfg = this.opts.getConfig()
+    // WebRTC streams video natively via MediaStreamTrack (no JS canvas.toBlob loop)
+    if (cfg.transport === 'webrtc') return
     if (cfg.pacingMode === 'adaptive') {
       // Kick off immediately + lightweight 200ms safety watchdog in case video wasn't ready yet
       this.scheduleAdaptiveSend()

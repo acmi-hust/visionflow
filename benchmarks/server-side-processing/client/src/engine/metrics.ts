@@ -126,14 +126,26 @@ export class MetricsTracker {
     this.droppedFrames += 1
   }
 
+  recordWebRtcUplinkBytes(now: number, deltaBytes: number): void {
+    if (deltaBytes <= 0) return
+    this.uplinkBytes.push({ t: now, value: deltaBytes })
+    this.pruneSamples(this.uplinkBytes, now)
+    if (this.activeRecord) {
+      this.activeRecord.uplinkBytes += deltaBytes
+    }
+  }
+
   recordServerResponse(
     nowPerfMs: number,
     resp: ServerFrameResponse,
-    responseByteLength: number
+    responseByteLength: number,
+    overrideNetRttMs?: number
   ): void {
     this.receivedFrames += 1
     // When server drops stale frames in latest-frame-wins mode, resync inFlight by seq delta
-    if (this.lastSentSeq > 0 && resp.seq > 0) {
+    if (overrideNetRttMs !== undefined) {
+      this.inFlight = 0
+    } else if (this.lastSentSeq > 0 && resp.seq > 0) {
       this.inFlight = Math.max(0, this.lastSentSeq - resp.seq)
     } else {
       this.inFlight = Math.max(0, this.inFlight - 1)
@@ -144,9 +156,15 @@ export class MetricsTracker {
     this.downlinkBytes.push({ t: nowPerfMs, value: responseByteLength })
     this.pruneSamples(this.downlinkBytes, nowPerfMs)
 
-    const e2e = Math.max(0, nowPerfMs - resp.client_send_ms)
     const serverTotal = resp.timings_ms.total
-    const netRtt = Math.max(0, e2e - serverTotal)
+    const netRtt =
+      overrideNetRttMs !== undefined
+        ? Math.max(0, overrideNetRttMs)
+        : Math.max(0, Math.max(0, nowPerfMs - resp.client_send_ms) - serverTotal)
+    const e2e =
+      overrideNetRttMs !== undefined
+        ? netRtt + serverTotal
+        : Math.max(0, nowPerfMs - resp.client_send_ms)
 
     this.pushRing(this.e2eSamples, e2e, 90)
     this.pushRing(this.netRttSamples, netRtt, 90)
@@ -318,7 +336,7 @@ export function formatSummaryMarkdown(s: BenchmarkSummary): string {
   const m = s.metrics
   return [
     `### Benchmark Run: ${s.label} [${s.iteration}] (${s.device_type.toUpperCase()})`,
-    `- **Target Server:** \`${s.server_host}\` | **Config:** \`${s.config.resolution}\`, \`${s.config.imageFormat.toUpperCase()} Q${Math.round(s.config.jpegQuality * 100)}\`, Target \`${s.config.targetFps} FPS\` (\`${s.config.pacingMode}\`), Filter \`${s.config.filterMode}\`, ReturnFrame \`${s.config.returnProcessedFrame}\`, Duration \`${s.duration_s}s\``,
+    `- **Target Server:** \`${s.server_host}\` | **Transport:** \`${s.config.transport.toUpperCase()}\` | **Config:** \`${s.config.resolution}\`, \`${s.config.imageFormat.toUpperCase()} Q${Math.round(s.config.jpegQuality * 100)}\`, Target \`${s.config.targetFps} FPS\` (\`${s.config.pacingMode}\`), Filter \`${s.config.filterMode}\`, ReturnFrame \`${s.config.returnProcessedFrame}\`, Duration \`${s.duration_s}s\``,
     `- **Video FPS:** ${m.video_fps_avg} FPS`,
     `- **AI Inference FPS:** ${m.ai_fps_avg} FPS`,
     `- **E2E Latency (RTT + inference):** avg ${m.e2e_avg_ms} ms (p50: ${m.e2e_p50_ms} ms, p95: ${m.e2e_p95_ms} ms) — Client Encode: ${m.client_encode_avg_ms} ms | Network RTT: ${m.network_rtt_avg_ms} ms | Server total: ${m.server_total_avg_ms} ms (MediaPipe: ${m.server_inference_avg_ms} ms)`,

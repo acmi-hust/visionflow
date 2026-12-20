@@ -24,6 +24,7 @@ from download_model import ensure_model
 
 from .processor import HandSessionProcessor, pack_binary_result
 from .telemetry import ServerTelemetry
+from .webrtc_handler import WebRtcManager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,6 +45,7 @@ model_path: pathlib.Path | None = None
 # Thread pool sized to logical CPUs (MediaPipe C++ releases GIL)
 MAX_WORKERS = int(os.environ.get("INFERENCE_WORKERS", str(max(2, (os.cpu_count() or 4)))))
 executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="mp-worker")
+webrtc_manager = WebRtcManager(telemetry=telemetry, executor=executor)
 
 # Persisted numeric benchmark runs (loaded from JSONL on startup, appended on POST)
 benchmark_runs: deque[dict[str, Any]] = deque(maxlen=500)
@@ -92,6 +94,7 @@ async def lifespan(_app: FastAPI):
         MAX_WORKERS,
     )
     yield
+    await webrtc_manager.close_all()
     executor.shutdown(wait=False)
 
 
@@ -154,6 +157,20 @@ async def save_benchmark_run(payload: dict[str, Any]) -> JSONResponse:
 @app.get("/api/benchmark-runs")
 async def list_benchmark_runs() -> dict[str, Any]:
     return {"runs": list(benchmark_runs), "file": str(RUNS_FILE)}
+
+
+@app.post("/api/webrtc/offer")
+async def webrtc_offer(payload: dict[str, Any]) -> JSONResponse:
+    if model_path is None:
+        return JSONResponse({"error": "Model not initialized"}, status_code=503)
+    try:
+        answer = await webrtc_manager.handle_offer(payload, model_path)
+        return JSONResponse(answer)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.warning("WebRTC offer failed: %s", exc)
+        return JSONResponse({"error": str(exc)}, status_code=500)
 
 
 @app.websocket("/ws")

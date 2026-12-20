@@ -213,21 +213,23 @@ class HandSessionProcessor:
             return out
         return bgr
 
-    def process_frame(self, payload: bytes) -> dict[str, Any]:
-        t0 = time.perf_counter()
-        header, jpeg_bytes = parse_frame_packet(payload)
-
-        # 1. Decode JPEG
-        buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
-        bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
-        if bgr is None:
-            raise ValueError("Invalid JPEG frame")
-        t_decode = time.perf_counter()
+    def process_bgr(
+        self,
+        bgr: np.ndarray,
+        *,
+        seq: int,
+        client_send_ms: float,
+        filter_mode: int = FILTER_NONE,
+        return_processed: bool = False,
+        max_hands: int = 1,
+        decode_ms: float = 0.0,
+        max_return_edge: int = 0,
+    ) -> dict[str, Any]:
+        t_start = time.perf_counter()
 
         # 2. Image processing filter + BGR->RGB conversion
-        processed_bgr = self._apply_filter(bgr, header.filter_mode)
-        # MediaPipe works best on natural/enhanced RGB; for edge overlay run on raw BGR
-        ai_source_bgr = bgr if header.filter_mode == FILTER_EDGES else processed_bgr
+        processed_bgr = self._apply_filter(bgr, filter_mode)
+        ai_source_bgr = bgr if filter_mode == FILTER_EDGES else processed_bgr
         rgb = np.ascontiguousarray(cv2.cvtColor(ai_source_bgr, cv2.COLOR_BGR2RGB))
         t_preprocess = time.perf_counter()
 
@@ -236,9 +238,9 @@ class HandSessionProcessor:
             if self._closed:
                 raise RuntimeError("Session processor already closed")
 
-            if header.max_hands != self._max_hands:
+            if max_hands != self._max_hands:
                 self._landmarker.close()
-                self._max_hands = header.max_hands
+                self._max_hands = max_hands
                 self._landmarker = self._create_landmarker(self._max_hands)
                 self._last_ts_ms = 0
 
@@ -274,26 +276,37 @@ class HandSessionProcessor:
 
         t_infer = time.perf_counter()
 
-        # 4. Optional return of raw binary JPEG frame (zero Base64 bloat in v3!)
+        # 4. Optional return of raw binary JPEG frame (zero Base64 bloat)
         processed_frame_bytes: bytes = b""
-        if header.return_processed:
+        if return_processed:
+            enc_src = processed_bgr
+            if max_return_edge > 0:
+                h, w = processed_bgr.shape[:2]
+                longest = max(h, w)
+                if longest > max_return_edge:
+                    scale = max_return_edge / longest
+                    enc_src = cv2.resize(
+                        processed_bgr,
+                        (max(1, int(w * scale)), max(1, int(h * scale))),
+                        interpolation=cv2.INTER_AREA,
+                    )
+            quality = 55 if max_return_edge > 0 else 60
             ok, enc = cv2.imencode(
-                ".jpg", processed_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 60]
+                ".jpg", enc_src, [int(cv2.IMWRITE_JPEG_QUALITY), quality]
             )
             if ok:
                 processed_frame_bytes = enc.tobytes()
         t_end = time.perf_counter()
 
-        decode_ms = (t_decode - t0) * 1000.0
-        preprocess_ms = (t_preprocess - t_decode) * 1000.0
+        preprocess_ms = (t_preprocess - t_start) * 1000.0
         inference_ms = (t_infer - t_preprocess) * 1000.0
         encode_ms = (t_end - t_infer) * 1000.0
-        total_ms = (t_end - t0) * 1000.0
+        total_ms = decode_ms + preprocess_ms + inference_ms + encode_ms
 
         return {
             "type": "result",
-            "seq": header.seq,
-            "client_send_ms": header.client_send_ms,
+            "seq": seq,
+            "client_send_ms": client_send_ms,
             "server_ts_ms": round(time.time() * 1000.0, 2),
             "frame_shape": [int(bgr.shape[1]), int(bgr.shape[0])],
             "hands": hands,
@@ -307,6 +320,27 @@ class HandSessionProcessor:
             },
             "processed_frame_bytes": processed_frame_bytes,
         }
+
+    def process_frame(self, payload: bytes) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        header, jpeg_bytes = parse_frame_packet(payload)
+
+        # 1. Decode JPEG/WebP
+        buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+        bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        if bgr is None:
+            raise ValueError("Invalid image frame")
+        decode_ms = (time.perf_counter() - t0) * 1000.0
+
+        return self.process_bgr(
+            bgr,
+            seq=header.seq,
+            client_send_ms=header.client_send_ms,
+            filter_mode=header.filter_mode,
+            return_processed=header.return_processed,
+            max_hands=header.max_hands,
+            decode_ms=decode_ms,
+        )
 
 
 def pack_binary_result(result: dict[str, Any], server_snap: dict[str, Any]) -> bytes:

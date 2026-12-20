@@ -3,6 +3,7 @@ import { CameraPipeline, detectWebpEncodeSupport } from '../engine/cameraPipelin
 import { MetricsTracker } from '../engine/metrics'
 import { fetchServerInfo, persistBenchmarkRun } from '../services/api'
 import { defaultWsUrl } from '../services/protocol'
+import { WebRtcClient } from '../services/webrtcClient'
 import { WsClient, type WsStatus } from '../services/wsClient'
 import type {
   BenchmarkSummary,
@@ -35,6 +36,7 @@ export function useBenchmarkSession() {
   const lastSaveStatus = ref<string | null>(null)
 
   const config = reactive<StreamConfig>({
+    transport: 'webrtc',
     resolution: '320x240',
     imageFormat: 'jpeg',
     jpegQuality: 0.55,
@@ -55,6 +57,7 @@ export function useBenchmarkSession() {
 
   const wsClient = new WsClient({
     onStatus(status, error) {
+      if (config.transport !== 'websocket') return
       wsStatus.value = status
       wsError.value = error
       if (status === 'connected') {
@@ -87,6 +90,38 @@ export function useBenchmarkSession() {
     },
     onServerError(message) {
       wsError.value = message
+    },
+  })
+
+  const webrtcClient = new WebRtcClient({
+    onStatus(status, error) {
+      if (config.transport !== 'webrtc') return
+      wsStatus.value = status
+      wsError.value = error
+      if (status === 'disconnected') {
+        pipeline.clearAiOverlay()
+        detectedHandsCount.value = 0
+      }
+    },
+    onReady(info) {
+      serverInfo.value = info
+    },
+    onResult(res, byteLength, recvPerfMs, measuredRttMs) {
+      tracker.recordServerResponse(recvPerfMs, res, byteLength, measuredRttMs)
+      pipeline.updateAiResult(
+        res.hands,
+        res.exercise,
+        res.processed_frame_bytes,
+        res.processed_frame_mime
+      )
+      detectedHandsCount.value = res.hands.length
+      repCount.value = res.exercise.rep_count
+    },
+    onUplinkBytes(nowPerfMs, deltaBytes) {
+      tracker.recordWebRtcUplinkBytes(nowPerfMs, deltaBytes)
+    },
+    onRepsReset() {
+      repCount.value = 0
     },
   })
 
@@ -127,12 +162,26 @@ export function useBenchmarkSession() {
     pipeline.attachElements(video, canvas)
   }
 
+  function connectActiveTransport(): void {
+    wsClient.disconnect()
+    webrtcClient.disconnect()
+    pipeline.restartSendLoop()
+    if (config.transport === 'webrtc') {
+      const stream = pipeline.getMediaStream()
+      if (stream) {
+        void webrtcClient.connect(stream, config)
+      }
+    } else {
+      wsClient.connect(wsUrl.value)
+    }
+  }
+
   async function startCamera(): Promise<void> {
     cameraError.value = null
     try {
       await pipeline.start()
       cameraActive.value = true
-      wsClient.connect(wsUrl.value)
+      connectActiveTransport()
     } catch (err) {
       cameraActive.value = false
       cameraError.value =
@@ -143,6 +192,7 @@ export function useBenchmarkSession() {
   function stopCamera(): void {
     stopBenchmarkTimer()
     wsClient.disconnect()
+    webrtcClient.disconnect()
     pipeline.stop()
     cameraActive.value = false
     detectedHandsCount.value = 0
@@ -150,7 +200,7 @@ export function useBenchmarkSession() {
 
   function reconnectWs(): void {
     if (!cameraActive.value) return
-    wsClient.connect(wsUrl.value)
+    connectActiveTransport()
   }
 
   function toggleFacingMode(): void {
@@ -162,7 +212,11 @@ export function useBenchmarkSession() {
   }
 
   function resetReps(): void {
-    wsClient.sendJson({ type: 'reset_reps' })
+    if (config.transport === 'webrtc') {
+      webrtcClient.sendJson({ type: 'reset_reps' })
+    } else {
+      wsClient.sendJson({ type: 'reset_reps' })
+    }
     repCount.value = 0
   }
 
@@ -199,7 +253,7 @@ export function useBenchmarkSession() {
     const host = serverInfo.value?.hostname || window.location.host
     const label =
       benchmarkLabel.value.trim() ||
-      `${config.resolution}@${config.targetFps}fps-${config.imageFormat}-q${Math.round(config.jpegQuality * 100)}`
+      `${config.transport}-${config.resolution}@${config.targetFps}fps-${config.imageFormat}-q${Math.round(config.jpegQuality * 100)}`
     const summary = tracker.finishBenchmarkRecord(
       performance.now(),
       label,
@@ -217,6 +271,25 @@ export function useBenchmarkSession() {
   watch(
     () => config.resolution,
     () => pipeline.syncCaptureResolution()
+  )
+
+  watch(
+    () => config.transport,
+    () => {
+      tracker.reset()
+      if (cameraActive.value) {
+        connectActiveTransport()
+      }
+    }
+  )
+
+  watch(
+    () => [config.filterMode, config.maxHands, config.targetFps, config.returnProcessedFrame],
+    () => {
+      if (config.transport === 'webrtc') {
+        webrtcClient.sendConfig(config)
+      }
+    }
   )
 
   watch(

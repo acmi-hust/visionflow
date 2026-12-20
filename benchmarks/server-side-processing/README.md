@@ -4,31 +4,34 @@ Prototype độc lập cho đề tài **VisionFlow (Đề tài 14 — IT4409)** 
 
 > Giao diện ứng dụng (UI) giữ nguyên tiếng Anh cho đồng nhất với bộ công cụ kỹ thuật; toàn bộ tài liệu, nhật ký tối ưu và báo cáo viết bằng tiếng Việt.
 
-## Kiến trúc hệ thống (Phiên bản `v3-binary-response`)
+## Kiến trúc hệ thống (Phiên bản `v6-webrtc-datachannel`)
+
+Hỗ trợ chuyển đổi trực tiếp (A/B) giữa **2 giao thức truyền tải** trên cùng một giao diện và cùng một pipeline AI phía server:
+1. **WebRTC (UDP SRTP video H.264/VP8 + Unordered DataChannel `VFR1`)** — tối ưu độ trễ thực tế và băng thông uplink, không bị TCP head-of-line blocking.
+2. **WebSocket (Direct TLS TCP + Binary `VFR1`, tắt `permessage-deflate`, ACK-driven pacing + latest-frame-wins)** — đường cơ sở đối chứng.
 
 ```
-Trình duyệt (Vue 3 + TS + Canvas)              Server Python FastAPI (OpenCV + MediaPipe)
-┌──────────────────────────────┐               ┌───────────────────────────────────────────┐
-│ getUserMedia() -> <video>    │               │ /ws (Binary WebSocket, tắt deflate)       │
-│   ├─ Độ phân giải 256×192+   │  Header 24B   │   ├─ cv2.imdecode (JPEG / WebP -> BGR)    │
-│   ├─ WebP / JPEG + Quality   │ + ảnh nén     │   ├─ Bộ lọc OpenCV (None/Gray/CLAHE/Canny)│
-│   └─ ACK-driven Pacing       ├──────────────►│   ├─ MediaPipe HandLandmarker (21 điểm)   │
-│                              │               │   ├─ Đếm nhịp Hand Open–Close (EMA)       │
-│ <canvas> (giới hạn 640px)    │◄──────────────┤   ├─ Telemetry CPU/RAM (psutil)           │
-│ + ImageBitmap off-thread     │  Nhị phân     │   └─ Lưu lịch sử JSONL (server/data/)     │
-│ + HUD Telemetry 5 chặng      │  VFR1 (~325B) │                                           │
-└──────────────────────────────┘               └───────────────────────────────────────────┘
+Trình duyệt (Vue 3 + TS + Canvas)              Server Python FastAPI (OpenCV + MediaPipe + aiortc)
+┌──────────────────────────────┐               ┌──────────────────────────────────────────────────┐
+│ getUserMedia() -> <video>    │               │ POST /api/webrtc/offer (UDP) hoặc /ws (DirectTLS)│
+│   ├─ WebRTC H.264/VP8 (UDP)  │  RTP / Binary │   ├─ Bộ đệm 1-slot Latest-Frame-Wins             │
+│   └─ hoặc WebSocket JPEG/WebP├──────────────►│   ├─ Bộ lọc OpenCV (None/Gray/CLAHE/Canny)       │
+│                              │               │   ├─ MediaPipe HandLandmarker (21 điểm)          │
+│ <canvas> (giới hạn 640px)    │◄──────────────┤   ├─ Đếm nhịp Hand Open–Close (EMA)              │
+│ + One-Euro Smoothing 60 FPS  │  DataChannel  │   ├─ Telemetry CPU/RAM (psutil)                  │
+│ + ImageBitmap off-thread     │  VFR1 (~325B) │   └─ Lưu lịch sử JSONL (server/data/)            │
+└──────────────────────────────┘               └──────────────────────────────────────────────────┘
 ```
 
 ### Cấu trúc thư mục
-- `server/` — Backend Python 3.12 + FastAPI + OpenCV + MediaPipe `HandLandmarker` (`VIDEO` mode riêng cho từng phiên WebSocket), tự động tải model `hand_landmarker.task` và lưu kết quả benchmark vào `server/data/benchmark-runs.jsonl`.
+- `server/` — Backend Python 3.12 + FastAPI + `aiortc` + OpenCV + MediaPipe `HandLandmarker` (`VIDEO` mode riêng từng phiên), hỗ trợ đồng thời WebRTC (`app/webrtc_handler.py`) và WebSocket (`app/main.py`), lưu lịch sử benchmark vào `server/data/benchmark-runs.jsonl`.
 - `client/` — Ứng dụng web Vue 3 + TypeScript + Tailwind CSS tách lớp rõ ràng:
-  - `src/services/` (`api.ts`, `protocol.ts`, `wsClient.ts`) — Giao tiếp HTTP & gói tin nhị phân WebSocket.
-  - `src/engine/` (`cameraPipeline.ts`, `renderer.ts`, `metrics.ts`) — Vòng lặp camera/canvas thuần TS ngoài reactive proxy của Vue.
+  - `src/services/` (`api.ts`, `protocol.ts`, `wsClient.ts`, `webrtcClient.ts`) — Giao tiếp HTTP, WebSocket nhị phân và WebRTC UDP/DataChannel.
+  - `src/engine/` (`cameraPipeline.ts`, `renderer.ts`, `smoothing.ts`, `metrics.ts`) — Vòng lặp camera/canvas, bộ lọc One-Euro 60 FPS và telemetry ngoài reactive proxy của Vue.
   - `src/composables/` (`useBenchmarkSession.ts`) — Cầu nối trạng thái cho tầng UI.
   - `src/components/` (`DisplayModeBar.vue`, `VideoStage.vue`, `StreamSettings.vue`, `TelemetryHud.vue`).
-- `scripts/` — Script chạy local (`dev-local.sh`), deploy remote qua Tailscale HTTPS (`deploy-remote.sh`), và kịch bản stress-test đa kết nối (`load_test.py`).
-- `OPTIMIZATION_LOG.md` — Nhật ký chi tiết từng vòng tối ưu độ trễ (`v0` → `v1` → `v2` → `v3`) kèm số liệu đo thực tế.
+- `scripts/` — Script chạy local (`dev-local.sh`), deploy remote với Direct Tailscale TLS (`deploy-remote.sh`), và kịch bản stress-test đa kết nối (`load_test.py`).
+- `OPTIMIZATION_LOG.md` — Nhật ký chi tiết từng vòng tối ưu độ trễ (`v0` → `v6`) kèm số liệu đo thực tế.
 
 ---
 

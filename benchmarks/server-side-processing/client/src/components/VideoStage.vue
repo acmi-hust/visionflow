@@ -60,7 +60,7 @@ onBeforeUnmount(() => {
         class="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-1.5"
       >
         <span class="rounded-md bg-slate-950/80 px-2 py-1 font-mono text-[11px] text-slate-200 ring-1 ring-slate-700/80">
-          {{ config.resolution }} &bull; Q{{ Math.round(config.jpegQuality * 100) }} &bull; {{ config.targetFps }}fps
+          {{ config.transport.toUpperCase() }} &bull; {{ config.resolution }} &bull; {{ config.targetFps }}fps
         </span>
         <span
           v-if="isStreaming"

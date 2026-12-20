@@ -11,6 +11,7 @@ dependencies = [
     "numpy>=1.26.0,<2.3.0",
     "psutil>=6.0.0",
     "websockets>=13.0",
+    "aiortc>=1.9.0",
 ]
 
 [build-system]

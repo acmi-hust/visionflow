@@ -23,6 +23,17 @@ const emit = defineEmits<{
     </h2>
 
     <div class="grid grid-cols-2 gap-3 text-xs">
+      <label class="space-y-1 col-span-2">
+        <span class="text-slate-400">Transport Protocol (A/B Compare)</span>
+        <select
+          v-model="config.transport"
+          class="w-full rounded-md border border-teal-500/50 bg-slate-950 px-2.5 py-1.5 font-medium text-teal-200"
+        >
+          <option value="webrtc">WebRTC (UDP H.264/VP8 + Unordered DataChannel, v6)</option>
+          <option value="websocket">WebSocket (Direct TLS TCP + Binary VFR1, v4)</option>
+        </select>
+      </label>
+
       <label class="space-y-1">
         <span class="text-slate-400">Upload Resolution</span>
         <select

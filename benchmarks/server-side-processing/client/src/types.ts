@@ -2,8 +2,9 @@ export type DisplayMode = 'original' | 'processed' | 'ai-overlay' | 'skeleton-on
 export type FilterMode = 0 | 1 | 2 | 3
 export type PacingMode = 'adaptive' | 'fixed'
 export type ImageFormat = 'jpeg' | 'webp'
+export type TransportMode = 'webrtc' | 'websocket'
 
-export const BENCHMARK_ITERATION = 'v5-one-euro-smoothing'
+export const BENCHMARK_ITERATION = 'v6-webrtc-datachannel'
 
 export interface HandResult {
   handedness: string
@@ -63,6 +64,7 @@ export interface ServerFrameResponse {
 }
 
 export interface StreamConfig {
+  transport: TransportMode
   resolution: '256x192' | '320x240' | '480x360' | '640x480' | '960x720'
   imageFormat: ImageFormat
   jpegQuality: number

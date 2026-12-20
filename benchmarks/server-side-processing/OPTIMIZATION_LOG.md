@@ -33,7 +33,7 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
 | **`v3-binary-response`** | Tắt `permessage-deflate` zlib + giao thức phản hồi nhị phân `VFR1` (`325 B`/frame Mode A, raw binary JPEG + `createImageBitmap` cho Mode B) + giới hạn canvas hiển thị `640 px` | Nén zlib thừa trên ảnh JPEG, phình +33% Base64 ở Mode B, blit 1080p 60 FPS trên iPhone | Hoàn thành |
 | **`v4-direct-tls-pipelining`** | Chấm dứt TLS trực tiếp trên `uvicorn` (`tailscale cert`, bỏ proxy `tailscale serve`) + hàng đợi 1-slot **latest-frame-wins** trên server + mặc định `maxInFlight = 2` | Giảm lớp proxy trung gian và vượt trần định luật Little (`10 FPS`) khi pipelining không gây nghẽn hàng đợi | Hoàn thành |
 | **`v5-one-euro-smoothing`** | Bộ lọc One-Euro thích ứng vận tốc + nội suy 60 FPS phía client (đáp ứng BRD §3.4 làm mượt chuyển động) | Loại bỏ cảm giác khựng khung hình giữa các gói AI 10–15 FPS | Hoàn thành |
-| **`v6-webrtc-datachannel`** | Truyền video qua **WebRTC (UDP + H.264/VP8 `aiortc`)** + trả landmarks nhị phân `VFR1` qua **unordered DataChannel** | Loại bỏ TCP head-of-line blocking (`p95` Wi-Fi) và giảm 5–10× băng thông uplink | Tiếp theo |
+| **`v6-webrtc-datachannel`** | Truyền video qua **WebRTC (UDP + H.264/VP8 `aiortc`)** + trả landmarks nhị phân `VFR1` qua **unordered DataChannel** | Loại bỏ TCP head-of-line blocking (`p95` Wi-Fi) và giảm 5–10× băng thông uplink | Hoàn thành |
 
 ---
 
@@ -155,6 +155,18 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
 - **Thay đổi:**
   - Tạo module thuần TypeScript `client/src/engine/smoothing.ts` (`OneEuro1D` + `HandMotionSmoother`, tự reset khi mất tracking > `350 ms`).
   - Tích hợp vào `CameraPipeline` (ngoài reactive proxy của Vue) và bổ sung tùy chọn bật/tắt **One-Euro 60 FPS landmark smoothing** trong `StreamSettings.vue` để so sánh trực quan Raw vs Smoothed.
+
+---
+
+## Vòng `v6-webrtc-datachannel` — Truyền video WebRTC (UDP H.264/VP8) & Unordered DataChannel
+
+- **Giả thuyết:** WebSocket chạy trên TCP nên dễ bị chặn đầu hàng (head-of-line blocking) khi rớt gói Wi-Fi/Mobile (`p95` tăng lên `184–558 ms`), đồng thời gửi ảnh JPEG độc lập tiêu tốn `~100–240 KB/s` uplink. Chuyển sang **WebRTC (UDP SRTP + bộ mã hóa phần cứng H.264/VP8 liên khung hình)** kết hợp trả gói tin nhị phân `VFR1` (`325 B`) qua **DataChannel không thứ tự, không truyền lại** (`ordered: false, maxRetransmits: 0`) giúp so sánh trực tiếp WebRTC vs WebSocket ngay trên cùng một giao diện và cùng một pipeline MediaPipe phía server.
+- **Thay đổi:**
+  - Server (`server/app/webrtc_handler.py`, `server/app/processor.py`, `server/app/main.py`): Tích hợp `aiortc`, cung cấp endpoint signaling `POST /api/webrtc/offer`, tách hàm `process_bgr()` dùng chung giữa WebRTC và WebSocket, chạy vòng đọc `track.recv()` liên tục theo cơ chế 1-slot **latest-frame-wins** để tránh phình jitter buffer, trả gói `VFR1` (`325 B` Mode A / JPEG `<= 16 KB` Mode B) qua UDP DataChannel.
+  - Client (`client/src/services/webrtcClient.ts`, `useBenchmarkSession.ts`, `StreamSettings.vue`): Bổ sung bộ chọn **Transport Protocol (A/B Compare)** chuyển đổi nóng giữa **WebRTC (UDP)** và **WebSocket (TCP Direct TLS)**; đo uplink thực tế qua `RTCPeerConnection.getStats()` (`outbound-rtp.bytesSent`) và UDP RTT qua ping/pong DataChannel mỗi 500 ms.
+- **Kiểm chứng End-to-End (`hiep-macbook14` → `hiep-macbook16` qua Tailscale UDP, `320×240`, 15 FPS, ảnh bàn tay thật):**
+  - Kết nối WebRTC + ICE UDP + unordered DataChannel thành công trực tiếp qua Tailscale: **`68/68` frame nhận diện đủ 21 landmarks**, đạt **`13.6 AI FPS`**, kích thước gói phản hồi **`325 B`**, `Server MediaPipe = 10.8 ms` (`SrvTot = 11.3 ms`).
+  - Sẵn sàng cho Hiệp đo so sánh trực tiếp **WebRTC vs WebSocket** trên cả Desktop và Mobile tại `https://hiep-macbook16.coho-mimosa.ts.net:8443`.
 
 ---
 
