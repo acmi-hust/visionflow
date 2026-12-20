@@ -208,11 +208,30 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
 
 ---
 
+## Vòng `v6.3-dual-hand-counter` — Bộ đếm độc lập Trái/Phải (`VFR2`), DataChannel điều khiển tin cậy & Kiểm chứng thực tế cuối cùng
+
+- **Thay đổi:**
+  - Tách 2 bộ đếm góc 3D độc lập (`_left_counter` & `_right_counter`), nâng gói tin nhị phân lên **`VFR2`** (`84 B` header → `341 B` cho 1 tay / `598 B` cho 2 tay).
+  - Đặt mặc định `maxHands = 2`, tách riêng 2 WebRTC DataChannel (`landmarks` không tin cậy cho tốc độ tối đa + `control` tin cậy `ordered: true` cho lệnh cấu hình/ghi hình), và khóa One-Euro Filter theo `Map<'Left' | 'Right'>`.
+- **Kết quả đo cuối cùng trên Mobile (iPhone iOS 18.7 → `hiep-macbook16`, WebRTC UDP, 2 tay, phiên 30 giây, ghi MP4 nền `0 dropped`):**
+
+| Lần đo | Phiên bản & cấu hình (`270×360` portrait, 2 tay) | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Up / Down (KB/s) | Clip MP4 server (0 drop) |
+| ---: | :--- | ---: | ---: | ---: | ---: | :--- |
+| #17 | `v6.2`: WebRTC 2 tay (`20s`) | 9.5 | 86.4 / 77.1 / 132.8 | 66.5 / 19.5 | 92.7 / 5.2 | `190 frame` / `936.4 KB` |
+| **#18** | **`v6.3`: WebRTC 2 tay (`30s`, Dual Counter)** | **10.6** | **73.7 / 71.3 / 107.4** | **53.9** / **19.4** | **55.5 / 6.1** | `318 frame` / `1,371.6 KB` |
+| **#19** | **`v6.3`: WebRTC 2 tay (`30s`, Dual Counter)** | **11.5** | **76.3 / 68.1 / 145.6** | **57.2** / **18.8** | **100.0 / 6.5** | `345 frame` / `1,756.9 KB` |
+
+- **Kiểm chứng trực quan trên clip `run19.mp4` (`30s`):** Nhận diện chính xác đồng thời cả 2 tay ngay cả khi xoay nghiêng ~45° (`L:OPEN(0.97)` / `R:OPEN(0.97)`), đếm mượt liên tục **`31` rep tay Trái & `31` rep tay Phải** trong 28 giây không bỏ sót rep nào.
+
+---
+
 ## Tổng kết bài học rút ra cho quyết định kiến trúc Tuần 1
 
-1. **Tối ưu tuần tự mang lại cải thiện định lượng rõ rệt trên Mobile:** Từ `v1` đến `v3` (1 tay), AI FPS tăng từ **`8.6 → 10.0 FPS`** (+16%, vượt ngưỡng mục tiêu BRD `>= 10 FPS`), E2E giảm **`108.9 → 93.2 ms`** (`p95: 226 → 184 ms`), uplink giảm **-53%** (`240 → 113.5 KB/s`), và downlink giảm **-66%** (`9.0 → 3.2 KB/s`).
-2. **Nút thắt cốt lõi của Server-side Processing vẫn nằm ở mạng không dây + TCP và chi phí máy chủ:**
-   - Ngay cả khi MediaPipe trên server chỉ mất `10.8 ms` (1 tay) hoặc `27.1 ms` (2 tay), độ trễ mạng + VPN/TLS qua TCP trên di động vẫn chiếm **80–88%** tổng E2E (`82–162 ms`), dễ tụt xuống `5.3 FPS` khi theo dõi 2 tay hoặc mạng chập chờn.
-   - Chi phí hạ tầng tăng tuyến tính theo số người dùng đồng thời (~`56 MB` RAM + ~`25–30%` 1 nhân CPU mỗi bệnh nhân; bão hòa ở ~16–20 kết nối trên máy i9 16 luồng, tức chỉ ~3–5 kết nối trên VPS thông thường).
-   - Về **quyền riêng tư (BRD §4.2):** Server-side bắt buộc truyền hình ảnh thô lên máy chủ nên không phù hợp với chế độ `Skeleton Only` bảo vệ quyền riêng tư bệnh nhân.
-3. **Khuyến nghị kiến trúc:** Nếu 2 phương án **Client-side** đạt `>= 10 AI FPS` ổn định trên thiết bị di động, nên ưu tiên **Client-side Processing** làm kiến trúc chính cho VisionFlow; chỉ dùng Server-side như phương án dự phòng có cấu hình WebRTC (UDP) nếu cần hỗ trợ thiết bị quá yếu không chạy được WASM/WebGL.
+1. **Tối ưu tuần tự (`v0 → v6.3`, 19 lần đo lưu bền vững trên đĩa) chứng minh tính khả thi kỹ thuật của Server-side Processing:**
+   - **Trên Mobile (1 tay):** AI FPS tăng từ **`8.6 → 11.8 FPS`** (+37%, vượt mục tiêu BRD `>= 10 FPS`), E2E giảm **`108.9 → 53.1 ms`** (`p95: 226 → 70.2 ms`, giảm **-69% p95**), uplink giảm **-76%** (`239.7 → 56.4 KB/s`), downlink giảm **-59%** (`9.0 → 3.7 KB/s`).
+   - **Trên Mobile (2 tay):** AI FPS tăng từ **`5.3 FPS` (`v3` WS `inFlight=1`) → `11.5–12.3 FPS` (`v6.3` WebRTC UDP)** và **`13.4 FPS` (`v4` WS Direct TLS `inFlight=2`)**; E2E giảm từ `189.2 ms (p95: 558 ms)` xuống **`60.9–76.3 ms (p95: 71–145 ms)`**; bộ đếm góc 3D nhận diện chuẩn cả khi xoay tay ~45°.
+2. **Đánh đổi cốt lõi của Server-side Processing khi so với 2 phương án Client-side:**
+   - **Chi phí mở rộng máy chủ tuyến tính:** Mỗi bệnh nhân tốn ~`56 MB` RAM và ~`18–31%` của 1 nhân CPU trên Intel Core i9-9880H (8C/16T) → ngưỡng bão hòa `>= 10 FPS` là **~16–20 kết nối đồng thời** trên máy i9 (chỉ khoảng **3–5 bệnh nhân đồng thời** trên VPS 2–4 vCPU phổ thông).
+   - **Phụ thuộc mạng & băng thông uplink liên tục:** Dù WebRTC đã giảm uplink còn `50–100 KB/s`, đường truyền vẫn chiếm **70–85%** tổng độ trễ và nhạy cảm với chất lượng Wi-Fi/4G.
+   - **Ràng buộc quyền riêng tư (BRD §4.2):** Bắt buộc gửi hình ảnh thô lên máy chủ nên **không đáp ứng** được chế độ `Skeleton Only` (không truyền ảnh bệnh nhân) trong triển khai thực tế.
+3. **Khuyến nghị kiến trúc cho nhóm:** Nếu phương án **Client-side Lightweight** (`#2`) đạt `>= 10 AI FPS` ổn định trên Mobile, **chọn Client-side làm kiến trúc chính** cho VisionFlow (đảm bảo quyền riêng tư `Skeleton Only`, 0 tải AI lên server, mở rộng không giới hạn theo số người dùng). Bộ công cụ **Server-side WebRTC (`v6.3`)** này sẵn sàng làm phương án dự phòng cho thiết bị cấu hình cực yếu hoặc xử lý lọc ảnh OpenCV nặng phía server.
