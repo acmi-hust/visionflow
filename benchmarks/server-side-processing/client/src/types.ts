@@ -3,7 +3,7 @@ export type FilterMode = 0 | 1 | 2 | 3
 export type PacingMode = 'adaptive' | 'fixed'
 export type ImageFormat = 'jpeg' | 'webp'
 
-export const BENCHMARK_ITERATION = 'v4-direct-tls-pipelining'
+export const BENCHMARK_ITERATION = 'v5-one-euro-smoothing'
 
 export interface HandResult {
   handedness: string
@@ -71,6 +71,7 @@ export interface StreamConfig {
   maxInFlight: number
   filterMode: FilterMode
   returnProcessedFrame: boolean
+  smoothing: boolean
   maxHands: 1 | 2
   facingMode: 'user' | 'environment'
   mirror: boolean

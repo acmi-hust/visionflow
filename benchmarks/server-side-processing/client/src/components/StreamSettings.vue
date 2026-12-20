@@ -151,6 +151,17 @@ const emit = defineEmits<{
 
       <label class="flex items-center gap-2 cursor-pointer">
         <input
+          v-model="config.smoothing"
+          type="checkbox"
+          class="h-4 w-4 rounded border-slate-600 bg-slate-800 text-teal-500"
+        />
+        <span class="text-slate-300">
+          One-Euro 60 FPS landmark smoothing <span class="text-slate-500">(BRD §3.4 anti-jitter)</span>
+        </span>
+      </label>
+
+      <label class="flex items-center gap-2 cursor-pointer">
+        <input
           v-model="config.mirror"
           type="checkbox"
           class="h-4 w-4 rounded border-slate-600 bg-slate-800 text-teal-500"

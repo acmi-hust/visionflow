@@ -43,6 +43,7 @@ export function useBenchmarkSession() {
     maxInFlight: 2,
     filterMode: 0,
     returnProcessedFrame: false,
+    smoothing: true,
     maxHands: 1,
     facingMode: 'user',
     mirror: true,

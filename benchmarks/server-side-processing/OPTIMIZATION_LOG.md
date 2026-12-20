@@ -32,7 +32,7 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
 | **`v2-payload-tuning`** | Độ phân giải khớp đầu vào MediaPipe (`256×192`, `320×240`) + WebP (fallback JPEG an toàn cho iOS) + đo thời gian nén client | Gói JPEG `16–28 KB/frame` gây tải đường truyền Wi-Fi/Mobile cao | Hoàn thành |
 | **`v3-binary-response`** | Tắt `permessage-deflate` zlib + giao thức phản hồi nhị phân `VFR1` (`325 B`/frame Mode A, raw binary JPEG + `createImageBitmap` cho Mode B) + giới hạn canvas hiển thị `640 px` | Nén zlib thừa trên ảnh JPEG, phình +33% Base64 ở Mode B, blit 1080p 60 FPS trên iPhone | Hoàn thành |
 | **`v4-direct-tls-pipelining`** | Chấm dứt TLS trực tiếp trên `uvicorn` (`tailscale cert`, bỏ proxy `tailscale serve`) + hàng đợi 1-slot **latest-frame-wins** trên server + mặc định `maxInFlight = 2` | Giảm lớp proxy trung gian và vượt trần định luật Little (`10 FPS`) khi pipelining không gây nghẽn hàng đợi | Hoàn thành |
-| **`v5-one-euro-smoothing`** | Bộ lọc One-Euro thích ứng vận tốc + nội suy 60 FPS phía client (đáp ứng BRD §3.4 làm mượt chuyển động) | Loại bỏ cảm giác khựng khung hình giữa các gói AI 10–15 FPS | Tiếp theo |
+| **`v5-one-euro-smoothing`** | Bộ lọc One-Euro thích ứng vận tốc + nội suy 60 FPS phía client (đáp ứng BRD §3.4 làm mượt chuyển động) | Loại bỏ cảm giác khựng khung hình giữa các gói AI 10–15 FPS | Hoàn thành |
 | **`v6-webrtc-datachannel`** | Truyền video qua **WebRTC (UDP + H.264/VP8 `aiortc`)** + trả landmarks nhị phân `VFR1` qua **unordered DataChannel** | Loại bỏ TCP head-of-line blocking (`p95` Wi-Fi) và giảm 5–10× băng thông uplink | Tiếp theo |
 
 ---
@@ -146,6 +146,15 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
   - Client (`composables/useBenchmarkSession.ts`, `engine/metrics.ts`, `engine/cameraPipeline.ts`): Mặc định `maxInFlight = 2` và đồng bộ `inFlight` theo `lastSentSeq - resp.seq`.
 - **Kết quả kiểm thử trên dây (`hiep-macbook14` → `hiep-macbook16`, Direct TLS `:8443`, `320×240` Q55, `inFlight=2`):**
   - Mục tiêu `30 FPS`: đạt **`24.7 AI FPS`**, E2E avg **`34.0 ms`**, **`p95 = 44.4 ms`** (ổn định, không tăng vọt `p95` nhờ latest-frame-wins), chỉ tốn `155.1 KB/s` up / `7.8 KB/s` down.
+
+---
+
+## Vòng `v5-one-euro-smoothing` — Bộ lọc One-Euro & Nội suy 60 FPS phía Client
+
+- **Giả thuyết:** Khi tần số AI server ở mức `10–15 FPS` (`66–100 ms/lần cập nhật`), việc vẽ trực tiếp tọa độ thô tạo cảm giác nhảy bước rõ rệt trên màn hình `60 Hz`. Áp dụng **One-Euro Filter** (CHI 2012, lọc thích ứng vận tốc cho 21×3 tọa độ) kết hợp nội suy theo thời gian ở vòng lặp vẽ `60 FPS` giúp khung xương bám tay mượt mà, triệt tiêu rung khi giữ yên mà không thêm độ trễ khi vung tay nhanh (đồng thời đáp ứng yêu cầu làm mượt chuyển động của BRD §3.4).
+- **Thay đổi:**
+  - Tạo module thuần TypeScript `client/src/engine/smoothing.ts` (`OneEuro1D` + `HandMotionSmoother`, tự reset khi mất tracking > `350 ms`).
+  - Tích hợp vào `CameraPipeline` (ngoài reactive proxy của Vue) và bổ sung tùy chọn bật/tắt **One-Euro 60 FPS landmark smoothing** trong `StreamSettings.vue` để so sánh trực quan Raw vs Smoothed.
 
 ---
 

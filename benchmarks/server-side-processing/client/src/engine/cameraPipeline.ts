@@ -6,6 +6,7 @@ import type {
 } from '../types'
 import { packFramePacket } from '../services/protocol'
 import { renderFrameToCanvas } from './renderer'
+import { HandMotionSmoother } from './smoothing'
 
 export interface PipelineOptions {
   getConfig: () => StreamConfig
@@ -51,6 +52,7 @@ export class CameraPipeline {
   private lastSendStartMs = 0
 
   private latestHands: HandResult[] = []
+  private readonly smoother = new HandMotionSmoother()
   private latestExercise: ExerciseResult | null = null
   private processedBitmap: ImageBitmap | null = null
   private bitmapDecodeGen = 0
@@ -123,6 +125,7 @@ export class CameraPipeline {
 
   clearAiOverlay(): void {
     this.latestHands = []
+    this.smoother.reset()
     this.latestExercise = null
     this.bitmapDecodeGen += 1
     if (this.processedBitmap) {
@@ -138,6 +141,7 @@ export class CameraPipeline {
     processedFrameMime: string | null
   ): void {
     this.latestHands = hands
+    this.smoother.pushServerHands(hands, performance.now())
     this.latestExercise = exercise
 
     if (!processedFrameBytes || !processedFrameMime) {
@@ -222,7 +226,11 @@ export class CameraPipeline {
         }
         const ctx = canvas.getContext('2d')
         if (ctx) {
+          const now = performance.now()
           const cfg = this.opts.getConfig()
+          const renderHands = cfg.smoothing
+            ? this.smoother.sampleForRender(now)
+            : this.latestHands
           renderFrameToCanvas({
             ctx,
             width: canvas.width,
@@ -232,10 +240,10 @@ export class CameraPipeline {
             displayMode: this.opts.getDisplayMode(),
             filterMode: cfg.filterMode,
             mirror: cfg.mirror,
-            hands: this.latestHands,
+            hands: renderHands,
             exercise: this.latestExercise,
           })
-          this.opts.onVideoFrameRendered(performance.now())
+          this.opts.onVideoFrameRendered(now)
         }
       }
       this.rafId = requestAnimationFrame(tick)
