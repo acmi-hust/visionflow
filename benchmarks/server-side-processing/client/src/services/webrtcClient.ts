@@ -1,4 +1,4 @@
-import type { ServerFrameResponse, ServerInfo, StreamConfig } from '../types'
+import type { RecordingInfo, ServerFrameResponse, ServerInfo, StreamConfig } from '../types'
 import { unpackBinaryResult } from './protocol'
 import type { WsStatus } from './wsClient'
 
@@ -13,6 +13,7 @@ export interface WebRtcClientCallbacks {
   ) => void
   onUplinkBytes: (nowPerfMs: number, deltaBytes: number) => void
   onRepsReset: () => void
+  onRecordingSaved: (info: RecordingInfo) => void
 }
 
 /**
@@ -88,6 +89,8 @@ export class WebRtcClient {
           this.lastRttMs = this.lastRttMs > 0 ? 0.6 * this.lastRttMs + 0.4 * rtt : rtt
         } else if (msg.type === 'reps_reset') {
           this.cb.onRepsReset()
+        } else if (msg.type === 'recording_saved' && msg.recording) {
+          this.cb.onRecordingSaved(msg.recording as RecordingInfo)
         }
       } catch {
         // Ignore malformed control messages

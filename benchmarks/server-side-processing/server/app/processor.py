@@ -237,6 +237,7 @@ class HandSessionProcessor:
         max_hands: int = 1,
         decode_ms: float = 0.0,
         max_return_edge: int = 0,
+        recorder: Any | None = None,
     ) -> dict[str, Any]:
         t_start = time.perf_counter()
 
@@ -318,6 +319,18 @@ class HandSessionProcessor:
         encode_ms = (t_end - t_infer) * 1000.0
         total_ms = decode_ms + preprocess_ms + inference_ms + encode_ms
 
+        timings_dict = {
+            "decode": round(decode_ms, 2),
+            "preprocess": round(preprocess_ms, 2),
+            "inference": round(inference_ms, 2),
+            "encode": round(encode_ms, 2),
+            "total": round(total_ms, 2),
+        }
+
+        # Non-blocking background MP4 recording hook (~0.05 ms memcpy when active)
+        if recorder is not None and recorder.is_recording:
+            recorder.enqueue(processed_bgr, hands, exercise, timings_dict, seq)
+
         return {
             "type": "result",
             "seq": seq,
@@ -326,17 +339,13 @@ class HandSessionProcessor:
             "frame_shape": [int(bgr.shape[1]), int(bgr.shape[0])],
             "hands": hands,
             "exercise": exercise,
-            "timings_ms": {
-                "decode": round(decode_ms, 2),
-                "preprocess": round(preprocess_ms, 2),
-                "inference": round(inference_ms, 2),
-                "encode": round(encode_ms, 2),
-                "total": round(total_ms, 2),
-            },
+            "timings_ms": timings_dict,
             "processed_frame_bytes": processed_frame_bytes,
         }
 
-    def process_frame(self, payload: bytes) -> dict[str, Any]:
+    def process_frame(
+        self, payload: bytes, recorder: Any | None = None
+    ) -> dict[str, Any]:
         t0 = time.perf_counter()
         header, jpeg_bytes = parse_frame_packet(payload)
 
@@ -355,6 +364,7 @@ class HandSessionProcessor:
             return_processed=header.return_processed,
             max_hands=header.max_hands,
             decode_ms=decode_ms,
+            recorder=recorder,
         )
 
 

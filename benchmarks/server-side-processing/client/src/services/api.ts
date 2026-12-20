@@ -1,4 +1,4 @@
-import type { BenchmarkSummary, ServerInfo } from '../types'
+import type { BenchmarkSummary, RecordingInfo, ServerInfo } from '../types'
 
 export async function fetchServerInfo(): Promise<ServerInfo | null> {
   try {
@@ -21,5 +21,16 @@ export async function persistBenchmarkRun(summary: BenchmarkSummary): Promise<bo
     return resp.ok
   } catch {
     return false
+  }
+}
+
+export async function fetchRecordings(): Promise<RecordingInfo[]> {
+  try {
+    const resp = await fetch('/api/recordings')
+    if (!resp.ok) return []
+    const data = await resp.json()
+    return (data.recordings as RecordingInfo[]) ?? []
+  } catch {
+    return []
   }
 }

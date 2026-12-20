@@ -8,6 +8,7 @@ import { WsClient, type WsStatus } from '../services/wsClient'
 import type {
   BenchmarkSummary,
   DisplayMode,
+  RecordingInfo,
   ServerInfo,
   StreamConfig,
 } from '../types'
@@ -54,6 +55,18 @@ export function useBenchmarkSession() {
   // Plain non-reactive engine instances (zero Vue proxy overhead)
   const tracker = new MetricsTracker()
   let benchTimerId: number | null = null
+  let pendingRecordingResolve: ((info: RecordingInfo | null) => void) | null = null
+
+  function handleRecordingSaved(info: RecordingInfo): void {
+    if (pendingRecordingResolve) {
+      const resolve = pendingRecordingResolve
+      pendingRecordingResolve = null
+      resolve(info)
+    }
+    if (lastSummary.value && !lastSummary.value.recording) {
+      lastSummary.value = { ...lastSummary.value, recording: info }
+    }
+  }
 
   const wsClient = new WsClient({
     onStatus(status, error) {
@@ -87,6 +100,9 @@ export function useBenchmarkSession() {
     },
     onRepsReset() {
       repCount.value = 0
+    },
+    onRecordingSaved(info) {
+      handleRecordingSaved(info)
     },
     onServerError(message) {
       wsError.value = message
@@ -122,6 +138,9 @@ export function useBenchmarkSession() {
     },
     onRepsReset() {
       repCount.value = 0
+    },
+    onRecordingSaved(info) {
+      handleRecordingSaved(info)
     },
   })
 
@@ -224,6 +243,21 @@ export function useBenchmarkSession() {
     tracker.reset()
   }
 
+  function sendControl(payload: Record<string, unknown>): void {
+    if (config.transport === 'webrtc') {
+      webrtcClient.sendJson(payload)
+    } else {
+      wsClient.sendJson(payload)
+    }
+  }
+
+  function buildRunLabel(): string {
+    return (
+      benchmarkLabel.value.trim() ||
+      `${config.transport}-${config.resolution}@${config.targetFps}fps-${config.imageFormat}-q${Math.round(config.jpegQuality * 100)}-h${config.maxHands}`
+    )
+  }
+
   function startBenchmarkRun(): void {
     if (benchmarkRunning.value || !isStreaming.value) return
     lastSummary.value = null
@@ -232,10 +266,17 @@ export function useBenchmarkSession() {
     benchmarkRemainingS.value = benchmarkDurationS.value
     tracker.startBenchmarkRecord(performance.now())
 
+    // Auto-start non-blocking server MP4 recording for post-run analysis
+    sendControl({
+      type: 'start_recording',
+      recording_id: buildRunLabel(),
+      transport: config.transport,
+    })
+
     benchTimerId = window.setInterval(() => {
       benchmarkRemainingS.value = Math.max(0, benchmarkRemainingS.value - 1)
       if (benchmarkRemainingS.value <= 0) {
-        finishBenchmarkRun()
+        void finishBenchmarkRun()
       }
     }, 1000)
   }
@@ -248,23 +289,46 @@ export function useBenchmarkSession() {
     benchmarkRunning.value = false
   }
 
-  function finishBenchmarkRun(): void {
+  async function finishBenchmarkRun(): Promise<void> {
     stopBenchmarkTimer()
     const host = serverInfo.value?.hostname || window.location.host
-    const label =
-      benchmarkLabel.value.trim() ||
-      `${config.transport}-${config.resolution}@${config.targetFps}fps-${config.imageFormat}-q${Math.round(config.jpegQuality * 100)}`
+    const label = buildRunLabel()
     const summary = tracker.finishBenchmarkRecord(
       performance.now(),
       label,
       host,
       config
     )
-    lastSummary.value = summary
+
+    // Ask server to flush MP4 and wait up to 3.5s for metadata
+    const recPromise = new Promise<RecordingInfo | null>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (pendingRecordingResolve) {
+          pendingRecordingResolve = null
+          resolve(null)
+        }
+      }, 3500)
+      pendingRecordingResolve = (info) => {
+        clearTimeout(timer)
+        resolve(info)
+      }
+    })
+    sendControl({ type: 'stop_recording' })
+
     if (summary) {
-      void persistBenchmarkRun(summary).then((saved) => {
-        lastSaveStatus.value = saved ? '(Saved to server disk)' : '(Local only)'
-      })
+      lastSummary.value = summary
+      lastSaveStatus.value = '(Finalizing MP4...)'
+      const recInfo = await recPromise
+      if (recInfo) {
+        summary.recording = recInfo
+        lastSummary.value = { ...summary }
+      }
+      const saved = await persistBenchmarkRun(summary)
+      lastSaveStatus.value = saved
+        ? recInfo
+          ? `(Saved JSONL + MP4 ${recInfo.size_kb} KB)`
+          : '(Saved to server disk)'
+        : '(Local only)'
     }
   }
 

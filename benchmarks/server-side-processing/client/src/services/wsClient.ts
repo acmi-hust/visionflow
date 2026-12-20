@@ -1,4 +1,4 @@
-import type { ServerFrameResponse, ServerInfo } from '../types'
+import type { RecordingInfo, ServerFrameResponse, ServerInfo } from '../types'
 import { unpackBinaryResult } from './protocol'
 
 export type WsStatus = 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -8,6 +8,7 @@ export interface WsClientCallbacks {
   onReady: (serverInfo: ServerInfo) => void
   onResult: (response: ServerFrameResponse, byteLength: number, recvPerfMs: number) => void
   onRepsReset: () => void
+  onRecordingSaved: (info: RecordingInfo) => void
   onServerError: (message: string) => void
 }
 
@@ -70,6 +71,8 @@ export class WsClient {
           this.cb.onReady(msg.server_info as ServerInfo)
         } else if (msg.type === 'reps_reset') {
           this.cb.onRepsReset()
+        } else if (msg.type === 'recording_saved' && msg.recording) {
+          this.cb.onRecordingSaved(msg.recording as RecordingInfo)
         } else if (msg.type === 'error' && typeof msg.message === 'string') {
           this.cb.onServerError(msg.message)
         }

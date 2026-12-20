@@ -103,7 +103,7 @@ https://hiep-macbook16.coho-mimosa.ts.net:8443
 2. Nhấn **Start Camera** — hệ thống tự kết nối `/ws` và bắt đầu stream frame + hiển thị 21 hand landmarks.
 3. Chọn cấu hình cần đo (độ phân giải, WebP/JPEG, chất lượng, Target FPS, Mode A chỉ trả landmarks hoặc Mode B trả cả ảnh đã lọc OpenCV).
 4. Nhấn **Run 20s Benchmark** để ghi nhận số liệu tổng hợp (Video FPS, AI FPS, Client Encode ms, E2E avg/p50/p95, Net RTT, Server Inference, Uplink/Downlink KB/s, CPU/RAM).
-5. Kết quả tự động lưu xuống `server/data/benchmark-runs.jsonl` và tra cứu qua `GET /api/benchmark-runs`.
+5. Kết quả tự động lưu xuống `server/data/benchmark-runs.jsonl` (tra cứu qua `GET /api/benchmark-runs`), đồng thời server tự động ghi hình MP4 H.264 trên luồng nền (không ảnh hưởng FPS) kèm 21 landmarks + thông số AI vào `server/data/recordings/` để xem lại/tải về ngay trên giao diện (**Saved Videos** hoặc `GET /api/recordings`).
 
 ### 2. Đo khả năng mở rộng đa kết nối đồng thời (`load_test.py`)
 ```bash

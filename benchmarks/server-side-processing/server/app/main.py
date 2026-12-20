@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from download_model import ensure_model
 
 from .processor import HandSessionProcessor, pack_binary_result
+from .recorder import BackgroundVideoRecorder
 from .telemetry import ServerTelemetry
 from .webrtc_handler import WebRtcManager
 
@@ -39,13 +40,18 @@ CLIENT_DIST_DIR = pathlib.Path(
 RUNS_FILE = pathlib.Path(
     os.environ.get("BENCHMARK_RUNS_FILE", str(BASE_DIR / "data" / "benchmark-runs.jsonl"))
 )
+RECORDINGS_DIR = pathlib.Path(
+    os.environ.get("BENCHMARK_RECORDINGS_DIR", str(BASE_DIR / "data" / "recordings"))
+)
 
 telemetry = ServerTelemetry()
 model_path: pathlib.Path | None = None
 # Thread pool sized to logical CPUs (MediaPipe C++ releases GIL)
 MAX_WORKERS = int(os.environ.get("INFERENCE_WORKERS", str(max(2, (os.cpu_count() or 4)))))
 executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="mp-worker")
-webrtc_manager = WebRtcManager(telemetry=telemetry, executor=executor)
+webrtc_manager = WebRtcManager(
+    telemetry=telemetry, executor=executor, recordings_dir=RECORDINGS_DIR
+)
 
 # Persisted numeric benchmark runs (loaded from JSONL on startup, appended on POST)
 benchmark_runs: deque[dict[str, Any]] = deque(maxlen=500)
@@ -145,6 +151,7 @@ async def save_benchmark_run(payload: dict[str, Any]) -> JSONResponse:
         "config",
         "metrics",
         "server_host",
+        "recording",
     }
     sanitized = {k: v for k, v in payload.items() if k in allowed_keys}
     sanitized["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -157,6 +164,39 @@ async def save_benchmark_run(payload: dict[str, Any]) -> JSONResponse:
 @app.get("/api/benchmark-runs")
 async def list_benchmark_runs() -> dict[str, Any]:
     return {"runs": list(benchmark_runs), "file": str(RUNS_FILE)}
+
+
+@app.get("/api/recordings")
+async def list_recordings() -> dict[str, Any]:
+    RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    items = []
+    for f in sorted(
+        RECORDINGS_DIR.glob("*.mp4"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ):
+        st = f.stat()
+        items.append(
+            {
+                "filename": f.name,
+                "url": f"/api/recordings/{f.name}",
+                "size_kb": round(st.st_size / 1024.0, 1),
+                "modified_at": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime)
+                ),
+            }
+        )
+    return {"recordings": items, "dir": str(RECORDINGS_DIR)}
+
+
+@app.get("/api/recordings/{filename}")
+async def get_recording(filename: str):
+    if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".mp4"):
+        return JSONResponse({"error": "Invalid filename"}, status_code=400)
+    target = (RECORDINGS_DIR / filename).resolve()
+    if not str(target).startswith(str(RECORDINGS_DIR.resolve())) or not target.is_file():
+        return JSONResponse({"error": "Recording not found"}, status_code=404)
+    return FileResponse(target, media_type="video/mp4", filename=filename)
 
 
 @app.post("/api/webrtc/offer")
@@ -187,6 +227,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     processor = await loop.run_in_executor(
         executor, HandSessionProcessor, model_path, 1
     )
+    recorder = BackgroundVideoRecorder(RECORDINGS_DIR)
 
     # v4: 1-slot latest-frame-wins buffer so pipelined frames never queue up under jitter
     pending_frame: list[bytes | None] = [None]
@@ -204,7 +245,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 continue
             try:
                 result = await loop.run_in_executor(
-                    executor, processor.process_frame, raw_bytes
+                    executor, processor.process_frame, raw_bytes, recorder
                 )
                 telemetry.record_frame()
                 packet = pack_binary_result(result, telemetry.snapshot())
@@ -249,6 +290,18 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 if action == "reset_reps":
                     processor.reset_reps()
                     await websocket.send_json({"type": "reps_reset"})
+                elif action == "start_recording":
+                    rec_id = str(cmd.get("recording_id") or "ws_run")
+                    fname = recorder.start(rec_id, transport="ws")
+                    await websocket.send_json(
+                        {"type": "recording_started", "filename": fname}
+                    )
+                elif action == "stop_recording":
+                    info = await loop.run_in_executor(executor, recorder.stop)
+                    if info:
+                        await websocket.send_json(
+                            {"type": "recording_saved", "recording": info}
+                        )
                 elif action == "ping":
                     await websocket.send_json(
                         {
@@ -270,6 +323,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             await worker_task
         except (asyncio.CancelledError, Exception):
             pass
+        await loop.run_in_executor(executor, recorder.stop)
         await loop.run_in_executor(executor, processor.close)
         active = telemetry.client_disconnected()
         logger.info("WS client disconnected (active=%d, stale_dropped=%d)", active, stale_dropped)

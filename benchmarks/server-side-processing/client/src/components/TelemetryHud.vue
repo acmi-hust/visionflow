@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatSummaryMarkdown, type MetricsTracker } from '../engine/metrics'
-import type { BenchmarkSummary, LiveMetrics, ServerInfo } from '../types'
+import { fetchRecordings } from '../services/api'
+import type { BenchmarkSummary, LiveMetrics, RecordingInfo, ServerInfo } from '../types'
 
 const props = defineProps<{
   tracker: MetricsTracker
@@ -34,6 +35,16 @@ onBeforeUnmount(() => {
 })
 
 const copied = ref(false)
+const showRecordings = ref(false)
+const recordings = ref<RecordingInfo[]>([])
+const selectedRecording = ref<RecordingInfo | null>(null)
+
+async function toggleRecordings(): Promise<void> {
+  showRecordings.value = !showRecordings.value
+  if (showRecordings.value) {
+    recordings.value = await fetchRecordings()
+  }
+}
 
 const latencyBreakdown = computed(() => {
   const m = metrics.value
@@ -77,6 +88,13 @@ async function copyMarkdown(): Promise<void> {
           <option :value="20">20s run</option>
           <option :value="30">30s run</option>
         </select>
+        <button
+          type="button"
+          @click="toggleRecordings"
+          class="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+        >
+          {{ showRecordings ? 'Hide Videos' : 'Saved Videos' }}
+        </button>
         <button
           type="button"
           :disabled="!canRunBenchmark || benchmarkRunning"
@@ -242,6 +260,88 @@ async function copyMarkdown(): Promise<void> {
         </button>
       </div>
       <pre class="overflow-x-auto rounded bg-slate-950/90 p-2.5 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">{{ formatSummaryMarkdown(lastSummary) }}</pre>
+
+      <div
+        v-if="lastSummary.recording"
+        class="pt-2 border-t border-teal-500/25 space-y-2"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="text-slate-300">
+            Server Analysis Video: <code class="text-teal-300">{{ lastSummary.recording.filename }}</code>
+            ({{ lastSummary.recording.frames }} frames, {{ lastSummary.recording.size_kb }} KB)
+          </span>
+          <a
+            :href="lastSummary.recording.url"
+            :download="lastSummary.recording.filename"
+            class="rounded bg-teal-500/20 px-2.5 py-1 text-xs font-medium text-teal-200 hover:bg-teal-500/30"
+          >
+            Download MP4
+          </a>
+        </div>
+        <video
+          :src="lastSummary.recording.url"
+          controls
+          playsinline
+          class="w-full max-w-md rounded-lg border border-slate-800 bg-black"
+        />
+      </div>
+    </div>
+
+    <!-- Saved Server Recordings Browser -->
+    <div
+      v-if="showRecordings"
+      class="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-2.5"
+    >
+      <div class="flex items-center justify-between">
+        <div class="text-xs font-semibold text-slate-200">
+          Saved Server Benchmark Videos ({{ recordings.length }})
+        </div>
+        <button
+          type="button"
+          @click="fetchRecordings().then((r) => (recordings = r))"
+          class="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
+        >
+          Refresh
+        </button>
+      </div>
+      <div v-if="recordings.length === 0" class="text-xs text-slate-500">
+        No recordings yet — run a timed benchmark to automatically capture an annotated MP4.
+      </div>
+      <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="max-h-48 overflow-y-auto space-y-1">
+          <div
+            v-for="rec in recordings"
+            :key="rec.filename"
+            class="flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11px]"
+            :class="
+              selectedRecording?.filename === rec.filename
+                ? 'border-teal-500/60 bg-teal-500/10 text-teal-200'
+                : 'border-slate-800 bg-slate-900/60 text-slate-300'
+            "
+          >
+            <button
+              type="button"
+              @click="selectedRecording = rec"
+              class="truncate text-left font-mono hover:underline"
+            >
+              {{ rec.filename }}
+            </button>
+            <div class="flex shrink-0 items-center gap-2 text-slate-400">
+              <span>{{ rec.size_kb }} KB</span>
+              <a :href="rec.url" :download="rec.filename" class="text-teal-300 hover:underline">DL</a>
+            </div>
+          </div>
+        </div>
+        <div v-if="selectedRecording" class="space-y-1">
+          <video
+            :key="selectedRecording.url"
+            :src="selectedRecording.url"
+            controls
+            playsinline
+            class="w-full rounded-lg border border-slate-800 bg-black"
+          />
+        </div>
+      </div>
     </div>
   </section>
 </template>

@@ -22,6 +22,7 @@ from aiortc import (
 from aiortc.mediastreams import MediaStreamError
 
 from .processor import HandSessionProcessor, pack_binary_result
+from .recorder import BackgroundVideoRecorder
 from .telemetry import ServerTelemetry
 
 logger = logging.getLogger("visionflow.webrtc")
@@ -34,9 +35,11 @@ class WebRtcManager:
         self,
         telemetry: ServerTelemetry,
         executor: ThreadPoolExecutor,
+        recordings_dir: pathlib.Path,
     ) -> None:
         self._telemetry = telemetry
         self._executor = executor
+        self._recordings_dir = recordings_dir
         self._pcs: dict[str, RTCPeerConnection] = {}
 
     async def handle_offer(
@@ -68,6 +71,7 @@ class WebRtcManager:
         processor = await loop.run_in_executor(
             self._executor, HandSessionProcessor, model_path, cfg["max_hands"]
         )
+        recorder = BackgroundVideoRecorder(self._recordings_dir)
 
         active = self._telemetry.client_connected()
         logger.info("WebRTC session %s created (active=%d)", session_id, active)
@@ -95,6 +99,7 @@ class WebRtcManager:
                 await pc.close()
             except Exception:
                 pass
+            await loop.run_in_executor(self._executor, recorder.stop)
             await loop.run_in_executor(self._executor, processor.close)
             rem = self._telemetry.client_disconnected()
             logger.info("WebRTC session %s closed (active=%d)", session_id, rem)
@@ -161,6 +166,22 @@ class WebRtcManager:
                     processor.reset_reps()
                     if channel.readyState == "open":
                         channel.send(json.dumps({"type": "reps_reset"}))
+                elif action == "start_recording":
+                    rec_id = str(cmd.get("recording_id") or f"webrtc_{session_id}")
+                    fname = recorder.start(rec_id, transport="webrtc")
+                    if channel.readyState == "open":
+                        channel.send(
+                            json.dumps({"type": "recording_started", "filename": fname})
+                        )
+                elif action == "stop_recording":
+                    async def _finish_rec() -> None:
+                        info = await loop.run_in_executor(self._executor, recorder.stop)
+                        if info and channel.readyState == "open":
+                            channel.send(
+                                json.dumps({"type": "recording_saved", "recording": info})
+                            )
+
+                    asyncio.create_task(_finish_rec())
 
         @pc.on("track")
         def on_track(track: Any) -> None:
@@ -230,6 +251,7 @@ class WebRtcManager:
                                 max_hands=c["max_hands"],
                                 decode_ms=d,
                                 max_return_edge=320 if c["return_processed"] else 0,
+                                recorder=recorder,
                             ),
                         )
                         self._telemetry.record_frame()

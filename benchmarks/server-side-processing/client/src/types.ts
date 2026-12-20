@@ -106,6 +106,15 @@ export interface LiveMetrics {
   serverActiveClients: number
 }
 
+export interface RecordingInfo {
+  filename: string
+  url: string
+  frames?: number
+  dropped?: number
+  size_kb: number
+  modified_at?: string
+}
+
 export interface BenchmarkSummary {
   iteration: string
   label: string
@@ -115,6 +124,7 @@ export interface BenchmarkSummary {
   duration_s: number
   server_host: string
   config: StreamConfig
+  recording?: RecordingInfo | null
   metrics: {
     video_fps_avg: number
     ai_fps_avg: number
