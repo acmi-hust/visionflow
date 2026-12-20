@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import PrivacyControls from './components/PrivacyControls.vue'
+import DisplayModeBar from './components/DisplayModeBar.vue'
 import StreamSettings from './components/StreamSettings.vue'
 import TelemetryHud from './components/TelemetryHud.vue'
 import { MetricsTracker } from './lib/metrics'
@@ -23,7 +23,6 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 
 const cameraActive = ref(false)
 const cameraError = ref<string | null>(null)
-const serverConsent = ref(false) // BRD §4.2: OFF by default!
 const displayMode = ref<DisplayMode>('ai-overlay')
 const wsUrl = ref(defaultWsUrl())
 const wsStatus = ref<'disconnected' | 'connecting' | 'connected' | 'error'>('disconnected')
@@ -93,11 +92,8 @@ let captureCanvas: HTMLCanvasElement | null = null
 let captureCtx: CanvasRenderingContext2D | null = null
 const tracker = new MetricsTracker()
 
-const canUploadFrames = computed(
-  () =>
-    cameraActive.value &&
-    serverConsent.value &&
-    wsStatus.value === 'connected'
+const isStreaming = computed(
+  () => cameraActive.value && wsStatus.value === 'connected'
 )
 
 function parseRes(res: StreamConfig['resolution']): [number, number] {
@@ -146,9 +142,7 @@ async function startCamera(): Promise<void> {
     cameraActive.value = true
     syncCaptureCanvas()
     startRenderLoop()
-    if (serverConsent.value) {
-      connectWs()
-    }
+    connectWs()
   } catch (err) {
     cameraError.value =
       err instanceof Error ? err.message : 'Unable to access camera.'
@@ -160,7 +154,7 @@ function stopCamera(): void {
     cancelAnimationFrame(rafId)
     rafId = null
   }
-  stopSendLoop()
+  disconnectWs()
   if (mediaStream) {
     mediaStream.getTracks().forEach((t) => t.stop())
     mediaStream = null
@@ -185,35 +179,32 @@ function syncCaptureCanvas(): void {
 }
 
 function connectWs(): void {
-  // BRD §4.2: require explicit user consent before streaming frames to server
-  if (!serverConsent.value) {
-    disconnectWs()
-    return
-  }
   disconnectWs()
   wsError.value = null
   wsStatus.value = 'connecting'
 
-  const sep = wsUrl.value.includes('?') ? '&' : '?'
-  const target = `${wsUrl.value}${sep}consent=1`
-
+  let sock: WebSocket
   try {
-    ws = new WebSocket(target)
-    ws.binaryType = 'arraybuffer'
+    sock = new WebSocket(wsUrl.value)
+    sock.binaryType = 'arraybuffer'
   } catch (err) {
     wsStatus.value = 'error'
     wsError.value = err instanceof Error ? err.message : 'Invalid WebSocket URL'
     return
   }
 
-  ws.onopen = () => {
+  ws = sock
+
+  sock.onopen = () => {
+    if (ws !== sock) return
     wsStatus.value = 'connected'
+    wsError.value = null
     tracker.clearInFlight()
     startSendLoop()
   }
 
-  ws.onmessage = (event: MessageEvent) => {
-    if (typeof event.data !== 'string') return
+  sock.onmessage = (event: MessageEvent) => {
+    if (ws !== sock || typeof event.data !== 'string') return
     const nowPerf = performance.now()
     const byteLen = new TextEncoder().encode(event.data).byteLength
     try {
@@ -247,16 +238,21 @@ function connectWs(): void {
     }
   }
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (ws !== sock) return
     wsStatus.value = 'error'
-    wsError.value = 'WebSocket error — check server & TLS certificate.'
+    wsError.value = `WebSocket error connecting to ${wsUrl.value}`
   }
 
-  ws.onclose = () => {
+  sock.onclose = (ev: CloseEvent) => {
+    if (ws !== sock) return
     stopSendLoop()
     tracker.clearInFlight()
     if (wsStatus.value !== 'error') {
       wsStatus.value = 'disconnected'
+      if (ev.code !== 1000) {
+        wsError.value = `WebSocket closed (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`
+      }
     }
     ws = null
   }
@@ -265,12 +261,17 @@ function connectWs(): void {
 function disconnectWs(): void {
   stopSendLoop()
   if (ws) {
+    const old = ws
+    ws = null
+    old.onopen = null
+    old.onmessage = null
+    old.onerror = null
+    old.onclose = null
     try {
-      ws.close(1000, 'Client disconnected or consent revoked')
+      old.close(1000, 'Client disconnected')
     } catch {
       // ignore
     }
-    ws = null
   }
   tracker.clearInFlight()
   latestHands = []
@@ -305,7 +306,6 @@ function startRenderLoop(): void {
           mirror: config.mirror,
           hands: latestHands,
           exercise: latestExercise,
-          serverConsent: serverConsent.value,
         })
         tracker.recordVideoFrame(performance.now())
       }
@@ -331,13 +331,7 @@ function stopSendLoop(): void {
   }
 }
 
-function isUploadBlocked(): boolean {
-  return !serverConsent.value
-}
-
 async function captureAndSendFrame(): Promise<void> {
-  // Strict BRD §4.2 runtime guard
-  if (isUploadBlocked()) return
   if (!cameraActive.value || !ws || ws.readyState !== WebSocket.OPEN) return
 
   const video = videoRef.value
@@ -362,9 +356,6 @@ async function captureAndSendFrame(): Promise<void> {
       captureCanvas!.toBlob(resolve, 'image/jpeg', config.jpegQuality)
     )
     if (!blob) return
-
-    // Re-check privacy guard after async JPEG encode
-    if (isUploadBlocked()) return
     if (!ws || ws.readyState !== WebSocket.OPEN) return
 
     const jpegBytes = new Uint8Array(await blob.arrayBuffer())
@@ -404,7 +395,7 @@ function toggleFacingMode(): void {
 }
 
 function startBenchmarkRun(): void {
-  if (benchmarkRunning.value || !canUploadFrames.value) return
+  if (benchmarkRunning.value || !isStreaming.value) return
   lastSummary.value = null
   lastSaveStatus.value = null
   benchmarkRunning.value = true
@@ -455,15 +446,7 @@ async function uploadBenchmarkSummary(summary: BenchmarkSummary): Promise<void> 
   }
 }
 
-// --- Watchers for consent and stream settings ---
-watch(serverConsent, (consent) => {
-  if (!consent) {
-    disconnectWs()
-  } else if (cameraActive.value && wsStatus.value !== 'connected') {
-    connectWs()
-  }
-})
-
+// --- Watchers for stream settings ---
 watch(
   () => config.resolution,
   () => {
@@ -558,11 +541,10 @@ onBeforeUnmount(() => {
         <strong>WebSocket:</strong> {{ wsError }}
       </div>
 
-      <!-- Privacy & Consent Gate -->
-      <PrivacyControls
-        v-model:server-consent="serverConsent"
+      <!-- Display Mode Switcher -->
+      <DisplayModeBar
         v-model:display-mode="displayMode"
-        :is-uploading="canUploadFrames"
+        :is-streaming="isStreaming"
         :ws-status="wsStatus"
       />
 
@@ -591,8 +573,7 @@ onBeforeUnmount(() => {
             >
               <div class="text-sm font-semibold text-slate-200">Camera Inactive</div>
               <p class="max-w-xs text-xs text-slate-400">
-                1. Click <strong>Start Camera</strong> to preview locally.<br />
-                2. Enable the <strong>Consent</strong> checkbox to stream frames to the server for MediaPipe 21-landmark inference.
+                Click <strong>Start Camera</strong> to immediately stream frames to the AI server and benchmark latency, FPS, and bandwidth.
               </p>
               <button
                 type="button"
@@ -612,7 +593,7 @@ onBeforeUnmount(() => {
                 {{ config.resolution }} &bull; Q{{ Math.round(config.jpegQuality * 100) }} &bull; {{ config.targetFps }}fps
               </span>
               <span
-                v-if="canUploadFrames"
+                v-if="isStreaming"
                 class="rounded-md bg-teal-950/85 px-2 py-1 font-mono text-[11px] text-teal-300 ring-1 ring-teal-500/40"
               >
                 Hands: {{ detectedHandsCount }} &bull; {{ metrics.e2eAvgMs.toFixed(0) }}ms
@@ -648,7 +629,7 @@ onBeforeUnmount(() => {
           :config="config"
           v-model:benchmark-label="benchmarkLabel"
           v-model:ws-url="wsUrl"
-          :server-consent="serverConsent"
+          :camera-active="cameraActive"
           @reconnect="connectWs"
         />
       </div>
@@ -662,7 +643,7 @@ onBeforeUnmount(() => {
         v-model:benchmark-duration-s="benchmarkDurationS"
         :last-summary="lastSummary"
         :last-save-status="lastSaveStatus"
-        :can-run-benchmark="canUploadFrames"
+        :can-run-benchmark="isStreaming"
         @start-benchmark="startBenchmarkRun"
       />
     </main>

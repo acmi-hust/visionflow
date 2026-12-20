@@ -20,6 +20,7 @@ rsync -az --delete \
   --exclude '__pycache__' \
   --exclude 'node_modules' \
   --exclude 'server/models/*.task' \
+  --exclude 'server/data' \
   "$ROOT_DIR/" "${REMOTE_HOST}:${REMOTE_DIR}/"
 
 echo "==> [3/4] Provisioning Python 3.12 venv and starting server on ${REMOTE_HOST}..."

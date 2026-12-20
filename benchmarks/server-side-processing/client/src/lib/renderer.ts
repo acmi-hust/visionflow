@@ -36,7 +36,6 @@ export function renderFrameToCanvas(params: {
   mirror: boolean
   hands: HandResult[]
   exercise: ExerciseResult | null
-  serverConsent: boolean
 }): void {
   const {
     ctx,
@@ -49,48 +48,20 @@ export function renderFrameToCanvas(params: {
     mirror,
     hands,
     exercise,
-    serverConsent,
   } = params
 
   ctx.save()
   ctx.clearRect(0, 0, width, height)
 
-  // Skeleton Only mode: hide raw video locally, render 21 landmarks on dark grid
+  // Skeleton Only mode: dark grid + 21 landmarks
   if (displayMode === 'skeleton-only') {
     ctx.fillStyle = '#090f1a'
     ctx.fillRect(0, 0, width, height)
     drawGrid(ctx, width, height)
-
-    if (serverConsent) {
-      drawHands(ctx, hands, width, height, mirror)
-      if (exercise) {
-        drawExerciseHud(ctx, exercise, width)
-      }
-      ctx.restore()
-      return
+    drawHands(ctx, hands, width, height, mirror)
+    if (exercise) {
+      drawExerciseHud(ctx, exercise, width)
     }
-
-    // Prompt to enable consent if not yet streaming
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.12)'
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)'
-    ctx.lineWidth = 1.5
-    const boxW = Math.min(width - 32, 420)
-    const boxH = 80
-    const boxX = (width - boxW) / 2
-    const boxY = (height - boxH) / 2
-    roundRect(ctx, boxX, boxY, boxW, boxH, 12)
-    ctx.fill()
-    ctx.stroke()
-
-    ctx.fillStyle = '#e2e8f0'
-    ctx.font = '600 14px ui-sans-serif, system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText('SKELETON ONLY VIEW', width / 2, boxY + 30)
-
-    ctx.fillStyle = '#94a3b8'
-    ctx.font = '12px ui-sans-serif, system-ui, sans-serif'
-    ctx.fillText('Enable the Consent toggle above to stream frames and render landmarks.', width / 2, boxY + 54)
-
     ctx.restore()
     return
   }
@@ -120,7 +91,7 @@ export function renderFrameToCanvas(params: {
   ctx.restore()
 
   // Overlay 21 hand landmarks when in AI Overlay mode
-  if (displayMode === 'ai-overlay' && serverConsent) {
+  if (displayMode === 'ai-overlay') {
     drawHands(ctx, hands, width, height, mirror)
     if (exercise) {
       drawExerciseHud(ctx, exercise, width)

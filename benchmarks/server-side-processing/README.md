@@ -7,20 +7,19 @@ Self-contained prototype for **VisionFlow (Đề tài 14)** benchmarking **Serve
 ```
 Browser (Vue 3 + TS + Canvas)                 Python FastAPI Server (OpenCV + MediaPipe)
 ┌──────────────────────────────┐              ┌─────────────────────────────────────────┐
-│ getUserMedia() -> <video>    │              │ /ws?consent=1 (Binary WebSocket)        │
-│   ├─ Explicit Consent Gate   │  24B header  │   ├─ cv2.imdecode (JPEG -> BGR)         │
-│   ├─ Skeleton Only Lock      │ + JPEG bytes │   ├─ OpenCV filter (None/Gray/CLAHE/Edge│
+│ getUserMedia() -> <video>    │              │ /ws (Binary WebSocket)                  │
+│   ├─ Configurable Res / JPEG │  24B header  │   ├─ cv2.imdecode (JPEG -> BGR)         │
+│   ├─ Target FPS (10–30 FPS)  │ + JPEG bytes │   ├─ OpenCV filter (None/Gray/CLAHE/Edge│
 │   └─ In-flight Backpressure  ├─────────────►│   ├─ MediaPipe HandLandmarker (21 lms)  │
 │                              │              │   ├─ Hand Open-Close Rep State Machine  │
-│ <canvas> 4 Display Modes     │◄─────────────┤   └─ psutil CPU/RAM + Timings Telemetry │
-│ + Live Telemetry HUD         │  Compact JSON│                                         │
+│ <canvas> 4 Display Modes     │◄─────────────┤   ├─ psutil CPU/RAM + Timings Telemetry │
+│ + Live Telemetry HUD         │  Compact JSON│   └─ JSONL Benchmark Run Persistence    │
 └──────────────────────────────┘  (~1.8 KB)   └─────────────────────────────────────────┘
 ```
 
-### Privacy & BRD §3.5 / §4.2 Compliance
-- **Explicit Consent Gate:** Frame upload is **OFF by default**. Both client and server (`?consent=1`) enforce consent before accepting frames. Revoking consent immediately stops frame streaming and closes the WebSocket.
-- **Skeleton Only Privacy Advisory:** Switching to `Skeleton Only` (BRD §3.1 / §4.2) hides the camera video locally and renders the 21 hand landmarks on a dark grid while displaying a non-blocking BRD §4.2 advisory banner noting that server-side inference still transmits frames to the server (recommending client-side processing for true privacy in production).
-- **Zero Storage / Zero PII Logging:** Frames and landmark coordinates are processed strictly in memory and never written to disk or logs.
+### Benchmark Focus
+- **Zero-friction streaming:** Clicking **Start Camera** connects immediately to `/ws` across all 4 display modes (`Original`, `Processed`, `AI Overlay`, `Skeleton Only`) to measure real-world FPS, E2E latency, network bandwidth, and server load.
+- **Persistent run history:** Every timed run (`15s`/`20s`/`30s`) is automatically appended to `server/data/benchmark-runs.jsonl` and queryable via `GET /api/benchmark-runs`.
 
 ---
 

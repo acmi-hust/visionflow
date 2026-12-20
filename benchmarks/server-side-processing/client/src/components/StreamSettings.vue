@@ -5,7 +5,7 @@ defineProps<{
   config: StreamConfig
   benchmarkLabel: string
   wsUrl: string
-  serverConsent: boolean
+  cameraActive: boolean
 }>()
 
 const emit = defineEmits<{
@@ -145,7 +145,7 @@ const emit = defineEmits<{
         <button
           type="button"
           @click="emit('reconnect')"
-          :disabled="!serverConsent"
+          :disabled="!cameraActive"
           class="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
         >
           Reconnect

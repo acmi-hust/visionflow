@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,7 +25,6 @@ from download_model import ensure_model
 from .processor import HandSessionProcessor
 from .telemetry import ServerTelemetry
 
-# BRD §3.5: Never log frames, landmarks, or PII
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -36,6 +35,9 @@ BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
 CLIENT_DIST_DIR = pathlib.Path(
     os.environ.get("CLIENT_DIST_DIR", str(BASE_DIR.parent / "client" / "dist"))
 )
+RUNS_FILE = pathlib.Path(
+    os.environ.get("BENCHMARK_RUNS_FILE", str(BASE_DIR / "data" / "benchmark-runs.jsonl"))
+)
 
 telemetry = ServerTelemetry()
 model_path: pathlib.Path | None = None
@@ -43,13 +45,44 @@ model_path: pathlib.Path | None = None
 MAX_WORKERS = int(os.environ.get("INFERENCE_WORKERS", str(max(2, (os.cpu_count() or 4)))))
 executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="mp-worker")
 
-# Ephemeral in-memory numeric benchmark summaries (no images, no landmarks, no PII)
-benchmark_runs: deque[dict[str, Any]] = deque(maxlen=50)
+# Persisted numeric benchmark runs (loaded from JSONL on startup, appended on POST)
+benchmark_runs: deque[dict[str, Any]] = deque(maxlen=500)
+
+
+def _load_saved_runs() -> None:
+    if not RUNS_FILE.exists():
+        return
+    loaded = 0
+    try:
+        with RUNS_FILE.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    benchmark_runs.append(json.loads(line))
+                    loaded += 1
+                except json.JSONDecodeError:
+                    continue
+        if loaded:
+            logger.info("Loaded %d persisted benchmark runs from %s", loaded, RUNS_FILE)
+    except OSError as exc:
+        logger.warning("Could not load benchmark runs from %s: %s", RUNS_FILE, exc)
+
+
+def _append_run_to_disk(entry: dict[str, Any]) -> None:
+    try:
+        RUNS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with RUNS_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        logger.warning("Could not persist benchmark run to %s: %s", RUNS_FILE, exc)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global model_path
+    _load_saved_runs()
     model_path = ensure_model()
     logger.info(
         "Server ready on %s (%s, %d logical CPUs, %d inference workers)",
@@ -92,18 +125,13 @@ async def info() -> dict[str, Any]:
         "server": telemetry.server_info,
         "telemetry": telemetry.snapshot(),
         "inference_workers": MAX_WORKERS,
-        "privacy_policy": {
-            "stores_frames": False,
-            "logs_frames_or_landmarks": False,
-            "requires_explicit_consent": True,
-            "skeleton_only_advisory": True,
-        },
+        "saved_runs_count": len(benchmark_runs),
     }
 
 
 @app.post("/api/benchmark-runs")
 async def save_benchmark_run(payload: dict[str, Any]) -> JSONResponse:
-    """Store anonymous numeric benchmark summary in memory for cross-device collection."""
+    """Persist benchmark run summary to memory and disk (JSONL)."""
     allowed_keys = {
         "label",
         "device_type",
@@ -118,24 +146,17 @@ async def save_benchmark_run(payload: dict[str, Any]) -> JSONResponse:
     sanitized["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     sanitized["server_info"] = telemetry.server_info
     benchmark_runs.append(sanitized)
+    _append_run_to_disk(sanitized)
     return JSONResponse({"status": "saved", "count": len(benchmark_runs)})
 
 
 @app.get("/api/benchmark-runs")
 async def list_benchmark_runs() -> dict[str, Any]:
-    return {"runs": list(benchmark_runs)}
+    return {"runs": list(benchmark_runs), "file": str(RUNS_FILE)}
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    consent: int = Query(default=0),
-) -> None:
-    # BRD §4.2: Server-side processing is ONLY permitted with explicit user consent
-    if consent != 1:
-        await websocket.close(code=4003, reason="Explicit upload consent required (BRD 4.2)")
-        return
-
+async def websocket_endpoint(websocket: WebSocket) -> None:
     if model_path is None:
         await websocket.close(code=1011, reason="Model not initialized")
         return
