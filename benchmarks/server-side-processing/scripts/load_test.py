@@ -104,7 +104,7 @@ async def run_single_client(
                     vals = RESP_HEADER_STRUCT.unpack_from(raw, 0)
                     if vals[0] == RESP_MAGIC:
                         received += 1
-                        in_flight = max(0, in_flight - 1)
+                        in_flight = max(0, seq - vals[1])
                         e2e_ms.append(now_ms - vals[2])
                         infer_ms.append(vals[5])
                         server_total_ms.append(vals[7])

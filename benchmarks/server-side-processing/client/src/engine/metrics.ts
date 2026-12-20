@@ -68,6 +68,7 @@ export class MetricsTracker {
   public droppedFrames = 0
   public sentFrames = 0
   public receivedFrames = 0
+  private lastSentSeq = 0
 
   private lastServerCpu = 0
   private lastServerProcCpu = 0
@@ -104,9 +105,10 @@ export class MetricsTracker {
     }
   }
 
-  recordSentFrame(now: number, byteLength: number, encodeMs = 0): void {
+  recordSentFrame(now: number, byteLength: number, encodeMs = 0, seq = 0): void {
     this.sentFrames += 1
     this.inFlight += 1
+    if (seq > 0) this.lastSentSeq = seq
     this.uplinkBytes.push({ t: now, value: byteLength })
     this.pruneSamples(this.uplinkBytes, now)
     this.frameSizeBytes.push(byteLength)
@@ -130,7 +132,12 @@ export class MetricsTracker {
     responseByteLength: number
   ): void {
     this.receivedFrames += 1
-    this.inFlight = Math.max(0, this.inFlight - 1)
+    // When server drops stale frames in latest-frame-wins mode, resync inFlight by seq delta
+    if (this.lastSentSeq > 0 && resp.seq > 0) {
+      this.inFlight = Math.max(0, this.lastSentSeq - resp.seq)
+    } else {
+      this.inFlight = Math.max(0, this.inFlight - 1)
+    }
     this.aiTs.push(nowPerfMs)
     this.pruneTs(this.aiTs, nowPerfMs)
 

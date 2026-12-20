@@ -11,7 +11,7 @@ export interface PipelineOptions {
   getConfig: () => StreamConfig
   getDisplayMode: () => DisplayMode
   canSendFrame: () => boolean
-  onSendPacket: (packet: ArrayBuffer, sendPerfMs: number, encodeMs: number) => void
+  onSendPacket: (packet: ArrayBuffer, sendPerfMs: number, encodeMs: number, seq: number) => void
   onFrameDropped: () => void
   onVideoFrameRendered: (nowPerfMs: number) => void
 }
@@ -337,8 +337,9 @@ export class CameraPipeline {
       const jpegBytes = new Uint8Array(await blob.arrayBuffer())
       const sendPerfMs = performance.now()
       const encodeMs = Math.max(0, sendPerfMs - tCaptureStart)
+      const seq = ++this.seq
       const packet = packFramePacket({
-        seq: ++this.seq,
+        seq,
         clientSendMs: sendPerfMs,
         filterMode: cfg.filterMode,
         returnProcessedFrame: cfg.returnProcessedFrame,
@@ -348,7 +349,7 @@ export class CameraPipeline {
         jpegBytes,
       })
 
-      this.opts.onSendPacket(packet, sendPerfMs, encodeMs)
+      this.opts.onSendPacket(packet, sendPerfMs, encodeMs, seq)
     } finally {
       this.encoding = false
       // If maxInFlight > 1 allows pipelining, schedule the next frame right away

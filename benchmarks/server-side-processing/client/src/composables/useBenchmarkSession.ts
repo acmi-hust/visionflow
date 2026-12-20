@@ -40,7 +40,7 @@ export function useBenchmarkSession() {
     jpegQuality: 0.55,
     targetFps: 15,
     pacingMode: 'adaptive',
-    maxInFlight: 1,
+    maxInFlight: 2,
     filterMode: 0,
     returnProcessedFrame: false,
     maxHands: 1,
@@ -102,9 +102,9 @@ export function useBenchmarkSession() {
       }
       return true
     },
-    onSendPacket(packet, sendPerfMs, encodeMs) {
+    onSendPacket(packet, sendPerfMs, encodeMs, seq) {
       if (wsClient.sendBinary(packet)) {
-        tracker.recordSentFrame(sendPerfMs, packet.byteLength, encodeMs)
+        tracker.recordSentFrame(sendPerfMs, packet.byteLength, encodeMs, seq)
       }
     },
     onFrameDropped() {

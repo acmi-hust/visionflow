@@ -171,6 +171,34 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         executor, HandSessionProcessor, model_path, 1
     )
 
+    # v4: 1-slot latest-frame-wins buffer so pipelined frames never queue up under jitter
+    pending_frame: list[bytes | None] = [None]
+    frame_ready = asyncio.Event()
+    stop_event = asyncio.Event()
+    stale_dropped = 0
+
+    async def inference_worker() -> None:
+        while not stop_event.is_set():
+            await frame_ready.wait()
+            frame_ready.clear()
+            raw_bytes = pending_frame[0]
+            pending_frame[0] = None
+            if raw_bytes is None:
+                continue
+            try:
+                result = await loop.run_in_executor(
+                    executor, processor.process_frame, raw_bytes
+                )
+                telemetry.record_frame()
+                packet = pack_binary_result(result, telemetry.snapshot())
+                await websocket.send_bytes(packet)
+            except ValueError as exc:
+                await websocket.send_json({"type": "error", "message": str(exc)})
+            except Exception:
+                break
+
+    worker_task = asyncio.create_task(inference_worker())
+
     try:
         await websocket.send_json(
             {
@@ -188,15 +216,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             raw_bytes = message.get("bytes")
             if raw_bytes is not None:
-                try:
-                    result = await loop.run_in_executor(
-                        executor, processor.process_frame, raw_bytes
-                    )
-                    telemetry.record_frame()
-                    packet = pack_binary_result(result, telemetry.snapshot())
-                    await websocket.send_bytes(packet)
-                except ValueError as exc:
-                    await websocket.send_json({"type": "error", "message": str(exc)})
+                if pending_frame[0] is not None:
+                    stale_dropped += 1
+                pending_frame[0] = raw_bytes
+                frame_ready.set()
                 continue
 
             text_data = message.get("text")
@@ -223,9 +246,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     except Exception as exc:
         logger.warning("WS session ended with error: %s", type(exc).__name__)
     finally:
+        stop_event.set()
+        frame_ready.set()
+        worker_task.cancel()
+        try:
+            await worker_task
+        except (asyncio.CancelledError, Exception):
+            pass
         await loop.run_in_executor(executor, processor.close)
         active = telemetry.client_disconnected()
-        logger.info("WS client disconnected (active=%d)", active)
+        logger.info("WS client disconnected (active=%d, stale_dropped=%d)", active, stale_dropped)
 
 
 # Serve built Vue 3 client when available (single-origin HTTPS deployment)

@@ -3,7 +3,7 @@ export type FilterMode = 0 | 1 | 2 | 3
 export type PacingMode = 'adaptive' | 'fixed'
 export type ImageFormat = 'jpeg' | 'webp'
 
-export const BENCHMARK_ITERATION = 'v3-binary-response'
+export const BENCHMARK_ITERATION = 'v4-direct-tls-pipelining'
 
 export interface HandResult {
   handedness: string

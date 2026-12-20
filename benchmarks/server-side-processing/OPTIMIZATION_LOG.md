@@ -31,7 +31,9 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
 | **`v1-ack-pacing`** | Điều tiết gửi frame thích ứng theo ACK (ACK-driven pacing) + tách kiến trúc client theo lớp | Triệt tiêu khoảng nghỉ lượng tử hóa khi E2E > 67 ms (`dropped_frames = 82–111`) | Hoàn thành |
 | **`v2-payload-tuning`** | Độ phân giải khớp đầu vào MediaPipe (`256×192`, `320×240`) + WebP (fallback JPEG an toàn cho iOS) + đo thời gian nén client | Gói JPEG `16–28 KB/frame` gây tải đường truyền Wi-Fi/Mobile cao | Hoàn thành |
 | **`v3-binary-response`** | Tắt `permessage-deflate` zlib + giao thức phản hồi nhị phân `VFR1` (`325 B`/frame Mode A, raw binary JPEG + `createImageBitmap` cho Mode B) + giới hạn canvas hiển thị `640 px` | Nén zlib thừa trên ảnh JPEG, phình +33% Base64 ở Mode B, blit 1080p 60 FPS trên iPhone | Hoàn thành |
-| **`v4` (Đề xuất tiếp theo)** | Làm mượt nội suy 60 FPS phía client (One-Euro filter) hoặc chuyển WebRTC (UDP + H.264/VP8 + DataChannel) | Chặn đầu hàng TCP (head-of-line blocking) trên Wi-Fi và giảm 5–10× uplink | Đề xuất kiến trúc |
+| **`v4-direct-tls-pipelining`** | Chấm dứt TLS trực tiếp trên `uvicorn` (`tailscale cert`, bỏ proxy `tailscale serve`) + hàng đợi 1-slot **latest-frame-wins** trên server + mặc định `maxInFlight = 2` | Giảm lớp proxy trung gian và vượt trần định luật Little (`10 FPS`) khi pipelining không gây nghẽn hàng đợi | Hoàn thành |
+| **`v5-one-euro-smoothing`** | Bộ lọc One-Euro thích ứng vận tốc + nội suy 60 FPS phía client (đáp ứng BRD §3.4 làm mượt chuyển động) | Loại bỏ cảm giác khựng khung hình giữa các gói AI 10–15 FPS | Tiếp theo |
+| **`v6-webrtc-datachannel`** | Truyền video qua **WebRTC (UDP + H.264/VP8 `aiortc`)** + trả landmarks nhị phân `VFR1` qua **unordered DataChannel** | Loại bỏ TCP head-of-line blocking (`p95` Wi-Fi) và giảm 5–10× băng thông uplink | Tiếp theo |
 
 ---
 
@@ -130,6 +132,20 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
 | #7 | `v2`: `320×240` JPEG Q55, 1 tay | 9.2 | 6.1 ms | 101.8 / 85 / 193 | 90.1 / 11.4 | 10.9 KB | 100.6 / 9.4 |
 | **#8** | **`v3`: `320×240` JPEG Q55, 1 tay (Binary `VFR1`)** | **10.0** *(đạt mục tiêu ≥ 10 FPS!)* | **6.3 ms** | **93.2 / 76 / 184** (-14.4% / -18.6% p95) | **82.3** / **10.5** | **11.4 KB** | **113.5 / 3.2 (-66% down)** |
 | #9 | `v3`: `320×240` JPEG Q55, **2 tay** (Binary `VFR1`) | 5.3 | 6.1 ms | 189.2 / 153 / 558 | 162.1 / 26.7 | 11.8 KB | 62.4 / **3.0** |
+
+---
+
+## Vòng `v4-direct-tls-pipelining` — Direct TLS (bỏ proxy `tailscale serve`) & Pipelining Latest-Frame-Wins
+
+- **Giả thuyết:**
+  1. Cấp chứng chỉ Let's Encrypt qua `tailscale cert` và để `uvicorn` chấm dứt TLS trực tiếp trên cổng `8443` loại bỏ một lớp reverse proxy Go (`tailscaled`) + vòng loopback TCP.
+  2. Tách luồng nhận frame và luồng suy luận bằng bộ đệm 1-slot **latest-frame-wins** trên server (`server/app/main.py`) kết hợp `maxInFlight = 2` (đồng bộ `inFlight` theo `seq` ở client) cho phép frame kế tiếp di chuyển song song trên mạng mà không tạo hàng đợi tồn đọng khi mạng dao động.
+- **Thay đổi:**
+  - Server (`server/app/main.py`): Tách `inference_worker()` chạy trên 1-slot `pending_frame` (tự loại bỏ frame cũ khi có frame mới hơn đến lúc MediaPipe đang bận).
+  - Deploy (`scripts/deploy-remote.sh`): Tự động cấp cert qua `tailscale cert`, tắt `tailscale serve --https=8443 off`, chạy `uvicorn` Direct TLS trực tiếp trên `0.0.0.0:8443`.
+  - Client (`composables/useBenchmarkSession.ts`, `engine/metrics.ts`, `engine/cameraPipeline.ts`): Mặc định `maxInFlight = 2` và đồng bộ `inFlight` theo `lastSentSeq - resp.seq`.
+- **Kết quả kiểm thử trên dây (`hiep-macbook14` → `hiep-macbook16`, Direct TLS `:8443`, `320×240` Q55, `inFlight=2`):**
+  - Mục tiêu `30 FPS`: đạt **`24.7 AI FPS`**, E2E avg **`34.0 ms`**, **`p95 = 44.4 ms`** (ổn định, không tăng vọt `p95` nhờ latest-frame-wins), chỉ tốn `155.1 KB/s` up / `7.8 KB/s` down.
 
 ---
 
