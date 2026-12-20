@@ -61,38 +61,29 @@ interface SmoothedHandTrack {
  * interpolates smoothly at 60 FPS on the local render loop.
  */
 export class HandMotionSmoother {
-  private tracks: SmoothedHandTrack[] = []
-  private lastUpdateMs = 0
+  private readonly tracks = new Map<string, SmoothedHandTrack>()
 
   reset(): void {
-    this.tracks = []
-    this.lastUpdateMs = 0
+    this.tracks.clear()
   }
 
   pushServerHands(hands: HandResult[], nowMs: number): void {
-    // Reset stale tracks if tracking was lost for > 350ms
-    if (hands.length === 0 || nowMs - this.lastUpdateMs > 350) {
-      if (hands.length === 0) {
-        this.tracks = []
-        return
-      }
-      this.tracks = []
-    }
-
-    this.lastUpdateMs = nowMs
     const tSec = nowMs / 1000.0
-
-    // Resize track list to match detected hand count
-    while (this.tracks.length > hands.length) {
-      this.tracks.pop()
-    }
+    const seen = new Set<string>()
 
     for (let h = 0; h < hands.length; h++) {
       const incoming = hands[h]
       if (!incoming.landmarks || incoming.landmarks.length < 21) continue
 
-      let track = this.tracks[h]
-      if (!track) {
+      const key =
+        incoming.handedness === 'Left' || incoming.handedness === 'Right'
+          ? incoming.handedness
+          : `hand-${h}`
+      seen.add(key)
+
+      const existing = this.tracks.get(key)
+      // Reset track if this specific hand was absent > 350ms
+      if (!existing || nowMs - existing.currTsMs > 350) {
         const filters: [OneEuro1D, OneEuro1D, OneEuro1D][] = Array.from(
           { length: 21 },
           () => [new OneEuro1D(), new OneEuro1D(), new OneEuro1D()]
@@ -104,7 +95,7 @@ export class HandMotionSmoother {
             filters[idx][2].filter(z, tSec),
           ]
         )
-        track = {
+        this.tracks.set(key, {
           filters,
           prevLandmarks: initial,
           currLandmarks: initial,
@@ -112,32 +103,36 @@ export class HandMotionSmoother {
           currTsMs: nowMs,
           handedness: incoming.handedness,
           score: incoming.score,
-        }
-        this.tracks[h] = track
+        })
       } else {
         const filtered = incoming.landmarks.map(
           ([x, y, z], idx): [number, number, number] => [
-            track.filters[idx][0].filter(x, tSec),
-            track.filters[idx][1].filter(y, tSec),
-            track.filters[idx][2].filter(z, tSec),
+            existing.filters[idx][0].filter(x, tSec),
+            existing.filters[idx][1].filter(y, tSec),
+            existing.filters[idx][2].filter(z, tSec),
           ]
         )
-        track.prevLandmarks = track.currLandmarks
-        track.prevTsMs = track.currTsMs
-        track.currLandmarks = filtered
-        track.currTsMs = nowMs
-        track.handedness = incoming.handedness
-        track.score = incoming.score
+        existing.prevLandmarks = existing.currLandmarks
+        existing.prevTsMs = existing.currTsMs
+        existing.currLandmarks = filtered
+        existing.currTsMs = nowMs
+        existing.handedness = incoming.handedness
+        existing.score = incoming.score
+      }
+    }
+
+    // Prune hands absent for > 250ms
+    for (const [key, track] of this.tracks.entries()) {
+      if (!seen.has(key) && nowMs - track.currTsMs > 250) {
+        this.tracks.delete(key)
       }
     }
   }
 
   sampleForRender(nowMs: number): HandResult[] {
-    if (this.tracks.length === 0 || nowMs - this.lastUpdateMs > 400) {
-      return []
-    }
-
-    return this.tracks.map((track) => {
+    const out: HandResult[] = []
+    for (const track of this.tracks.values()) {
+      if (nowMs - track.currTsMs > 350) continue
       const span = Math.max(16, Math.min(180, track.currTsMs - track.prevTsMs))
       // Smoothly ease from prev -> curr over one server interval (clamped at 1.0, no overshoot)
       const alpha = Math.max(0, Math.min(1, (nowMs - track.currTsMs) / span + 0.5))
@@ -151,11 +146,12 @@ export class HandMotionSmoother {
           ]
         }
       )
-      return {
+      out.push({
         handedness: track.handedness,
         score: track.score,
         landmarks,
-      }
-    })
+      })
+    }
+    return out
   }
 }

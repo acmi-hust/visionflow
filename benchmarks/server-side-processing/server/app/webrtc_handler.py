@@ -113,11 +113,12 @@ class WebRtcManager:
 
         @pc.on("datachannel")
         def on_datachannel(channel: RTCDataChannel) -> None:
-            channel_ref[0] = channel
+            if channel.label == "landmarks" or channel_ref[0] is None:
+                channel_ref[0] = channel
             logger.info("WebRTC session %s datachannel '%s' attached", session_id, channel.label)
 
             def send_ready() -> None:
-                if channel.readyState == "open":
+                if channel.readyState == "open" and channel.label == "landmarks":
                     channel.send(
                         json.dumps(
                             {

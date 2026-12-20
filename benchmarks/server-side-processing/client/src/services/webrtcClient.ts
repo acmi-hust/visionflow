@@ -24,6 +24,7 @@ export interface WebRtcClientCallbacks {
 export class WebRtcClient {
   private pc: RTCPeerConnection | null = null
   private dc: RTCDataChannel | null = null
+  private controlDc: RTCDataChannel | null = null
   private generation = 0
   private pingTimerId: number | null = null
   private statsTimerId: number | null = null
@@ -53,13 +54,40 @@ export class WebRtcClient {
     })
     this.pc = pc
 
-    // Unordered, unreliable DataChannel (zero TCP-like head-of-line blocking)
+    // 1. Unordered, unreliable DataChannel for high-frequency binary VFR2 landmarks
     const dc = pc.createDataChannel('landmarks', {
       ordered: false,
       maxRetransmits: 0,
     })
     dc.binaryType = 'arraybuffer'
     this.dc = dc
+
+    // 2. Reliable ordered DataChannel for config / start_recording / stop_recording / reset_reps
+    const controlDc = pc.createDataChannel('control', { ordered: true })
+    this.controlDc = controlDc
+
+    const handleJsonMsg = (raw: string, recvPerfMs: number): void => {
+      try {
+        const msg = JSON.parse(raw)
+        if (msg.type === 'ready' && msg.server_info) {
+          this.cb.onReady(msg.server_info as ServerInfo)
+        } else if (msg.type === 'pong' && typeof msg.client_ts === 'number') {
+          const rtt = Math.max(0, recvPerfMs - msg.client_ts)
+          this.lastRttMs = this.lastRttMs > 0 ? 0.6 * this.lastRttMs + 0.4 * rtt : rtt
+        } else if (msg.type === 'reps_reset') {
+          this.cb.onRepsReset()
+        } else if (msg.type === 'recording_saved' && msg.recording) {
+          this.cb.onRecordingSaved(msg.recording as RecordingInfo)
+        }
+      } catch {
+        // Ignore malformed control messages
+      }
+    }
+
+    controlDc.onmessage = (event: MessageEvent) => {
+      if (gen !== this.generation || typeof event.data !== 'string') return
+      handleJsonMsg(event.data, performance.now())
+    }
 
     dc.onopen = () => {
       if (gen !== this.generation) return
@@ -79,21 +107,8 @@ export class WebRtcClient {
         return
       }
 
-      if (typeof event.data !== 'string') return
-      try {
-        const msg = JSON.parse(event.data)
-        if (msg.type === 'ready' && msg.server_info) {
-          this.cb.onReady(msg.server_info as ServerInfo)
-        } else if (msg.type === 'pong' && typeof msg.client_ts === 'number') {
-          const rtt = Math.max(0, recvPerfMs - msg.client_ts)
-          this.lastRttMs = this.lastRttMs > 0 ? 0.6 * this.lastRttMs + 0.4 * rtt : rtt
-        } else if (msg.type === 'reps_reset') {
-          this.cb.onRepsReset()
-        } else if (msg.type === 'recording_saved' && msg.recording) {
-          this.cb.onRecordingSaved(msg.recording as RecordingInfo)
-        }
-      } catch {
-        // Ignore malformed control messages
+      if (typeof event.data === 'string') {
+        handleJsonMsg(event.data, recvPerfMs)
       }
     }
 
@@ -184,21 +199,25 @@ export class WebRtcClient {
   }
 
   sendConfig(config: StreamConfig): void {
-    if (!this.dc || this.dc.readyState !== 'open') return
-    this.dc.send(
-      JSON.stringify({
-        type: 'config',
-        filter_mode: config.filterMode,
-        max_hands: config.maxHands,
-        target_fps: config.targetFps,
-        return_processed: config.returnProcessedFrame,
-      })
-    )
+    this.sendJson({
+      type: 'config',
+      filter_mode: config.filterMode,
+      max_hands: config.maxHands,
+      target_fps: config.targetFps,
+      return_processed: config.returnProcessedFrame,
+    })
   }
 
   sendJson(payload: Record<string, unknown>): boolean {
-    if (!this.dc || this.dc.readyState !== 'open') return false
-    this.dc.send(JSON.stringify(payload))
+    // Prefer reliable 'control' DataChannel; fall back to 'landmarks' channel
+    const target =
+      this.controlDc && this.controlDc.readyState === 'open'
+        ? this.controlDc
+        : this.dc && this.dc.readyState === 'open'
+          ? this.dc
+          : null
+    if (!target) return false
+    target.send(JSON.stringify(payload))
     return true
   }
 
@@ -207,6 +226,17 @@ export class WebRtcClient {
     this.stopTelemetryTimers()
     this.lastRttMs = 0
     this.lastBytesSent = 0
+
+    if (this.controlDc) {
+      const oldCtrl = this.controlDc
+      this.controlDc = null
+      oldCtrl.onmessage = null
+      try {
+        oldCtrl.close()
+      } catch {
+        // ignore
+      }
+    }
 
     if (this.dc) {
       const oldDc = this.dc

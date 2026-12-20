@@ -49,7 +49,7 @@ export function useBenchmarkSession() {
     filterMode: 0,
     returnProcessedFrame: false,
     smoothing: true,
-    maxHands: 1,
+    maxHands: 2,
     facingMode: 'user',
     mirror: true,
   })
