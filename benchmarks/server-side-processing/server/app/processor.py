@@ -97,7 +97,12 @@ class OpenCloseCounter:
         self._phase = "IDLE"
         self.rep_count = 0
 
-    def update(self, landmarks: list[list[float]] | None) -> dict[str, Any]:
+    def update(
+        self,
+        landmarks: list[list[float]] | None,
+        frame_w: int = 1,
+        frame_h: int = 1,
+    ) -> dict[str, Any]:
         if not landmarks or len(landmarks) < 21:
             # BRD §3.4: Pause evaluation when tracking is lost
             self._state = "NO_HAND"
@@ -108,9 +113,14 @@ class OpenCloseCounter:
                 "tracking_valid": False,
             }
 
+        sx = float(max(1, frame_w))
+        sy = float(max(1, frame_h))
         wrist = landmarks[0]
         middle_mcp = landmarks[9]
-        palm_scale = math.hypot(middle_mcp[0] - wrist[0], middle_mcp[1] - wrist[1])
+        palm_scale = math.hypot(
+            (middle_mcp[0] - wrist[0]) * sx,
+            (middle_mcp[1] - wrist[1]) * sy,
+        )
         if palm_scale < 1e-4:
             self._state = "NO_HAND"
             return {
@@ -122,7 +132,10 @@ class OpenCloseCounter:
 
         tip_indices = (8, 12, 16, 20)
         avg_tip_dist = sum(
-            math.hypot(landmarks[i][0] - wrist[0], landmarks[i][1] - wrist[1])
+            math.hypot(
+                (landmarks[i][0] - wrist[0]) * sx,
+                (landmarks[i][1] - wrist[1]) * sy,
+            )
             for i in tip_indices
         ) / len(tip_indices)
         ratio = avg_tip_dist / palm_scale
@@ -272,7 +285,9 @@ class HandSessionProcessor:
                 )
 
             primary_landmarks = hands[0]["landmarks"] if hands else None
-            exercise = self._counter.update(primary_landmarks)
+            exercise = self._counter.update(
+                primary_landmarks, int(bgr.shape[1]), int(bgr.shape[0])
+            )
 
         t_infer = time.perf_counter()
 

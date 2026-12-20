@@ -111,11 +111,18 @@ export class WebRtcClient {
       }
     }
 
-    // Attach camera video track with gentle bitrate/framerate cap
+    // Attach camera video track tuned for sharp moving fingers (detail hint + 1.2 Mbps + 2x downscale if HD)
     const videoTrack = stream.getVideoTracks()[0]
     if (!videoTrack) {
       this.cb.onStatus('error', 'No active video track for WebRTC')
       return
+    }
+    try {
+      if ('contentHint' in videoTrack) {
+        videoTrack.contentHint = 'detail'
+      }
+    } catch {
+      // Ignore if contentHint is read-only
     }
     const sender = pc.addTrack(videoTrack, stream)
     try {
@@ -123,8 +130,13 @@ export class WebRtcClient {
       if (!params.encodings || params.encodings.length === 0) {
         params.encodings = [{}]
       }
-      params.encodings[0].maxBitrate = 450_000
+      const settings = videoTrack.getSettings()
+      const trackLongest = Math.max(settings.width || 640, settings.height || 480)
+      params.encodings[0].maxBitrate = 1_200_000
       params.encodings[0].maxFramerate = config.targetFps
+      if (trackLongest > 480) {
+        params.encodings[0].scaleResolutionDownBy = Math.min(2, trackLongest / 360)
+      }
       await sender.setParameters(params)
     } catch {
       // Some mobile browsers ignore sender parameter tweaks

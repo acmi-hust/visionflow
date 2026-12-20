@@ -187,6 +187,7 @@ class WebRtcManager:
             async def inference_loop() -> None:
                 seq = 0
                 last_proc_ts = 0.0
+                logged_shape = False
                 try:
                     while not stop_evt.is_set():
                         await frame_ready.wait()
@@ -208,6 +209,14 @@ class WebRtcManager:
                             lambda f=frame: f.to_ndarray(format="bgr24"),
                         )
                         decode_ms = (time.perf_counter() - t_dec0) * 1000.0
+                        if not logged_shape:
+                            logged_shape = True
+                            logger.info(
+                                "WebRTC session %s incoming video frame shape=%dx%d",
+                                session_id,
+                                int(bgr.shape[1]),
+                                int(bgr.shape[0]),
+                            )
 
                         seq += 1
                         result = await loop.run_in_executor(

@@ -166,7 +166,28 @@ Vì mục tiêu của phương án Server-side là giải phóng tải cho thi�
   - Client (`client/src/services/webrtcClient.ts`, `useBenchmarkSession.ts`, `StreamSettings.vue`): Bổ sung bộ chọn **Transport Protocol (A/B Compare)** chuyển đổi nóng giữa **WebRTC (UDP)** và **WebSocket (TCP Direct TLS)**; đo uplink thực tế qua `RTCPeerConnection.getStats()` (`outbound-rtp.bytesSent`) và UDP RTT qua ping/pong DataChannel mỗi 500 ms.
 - **Kiểm chứng End-to-End (`hiep-macbook14` → `hiep-macbook16` qua Tailscale UDP, `320×240`, 15 FPS, ảnh bàn tay thật):**
   - Kết nối WebRTC + ICE UDP + unordered DataChannel thành công trực tiếp qua Tailscale: **`68/68` frame nhận diện đủ 21 landmarks**, đạt **`13.6 AI FPS`**, kích thước gói phản hồi **`325 B`**, `Server MediaPipe = 10.8 ms` (`SrvTot = 11.3 ms`).
-  - Sẵn sàng cho Hiệp đo so sánh trực tiếp **WebRTC vs WebSocket** trên cả Desktop và Mobile tại `https://hiep-macbook16.coho-mimosa.ts.net:8443`.
+
+### Kết quả so sánh trực tiếp trên Mobile (`v6` WebRTC vs WebSocket Direct TLS, iPhone iOS 18.7 → `hiep-macbook16`)
+
+| Lần đo | Giao thức & cấu hình (`320×240`, `15 FPS`, One-Euro ON) | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Up / Down (KB/s) | Server Proc CPU / RAM |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: |
+| #10 | **WebRTC (UDP)** — 1 tay (`450 kbps`) | **11.8** | 64.1 / 54.5 / 125.4 *(ping+AI)* | 53.0 / 10.7 | **50.0 / 3.6** | 19.4% / 259.9 MB |
+| #11 | **WebRTC (UDP)** — **2 tay** (`450 kbps`) | **12.3** | **61.5 / 61.6 / 71.0** *(ping+AI)* | 41.9 / 19.1 | **50.8 / 6.6** | 30.8% / 265.1 MB |
+| #12 | **WebRTC (UDP)** — **2 tay** (`450 kbps`) | **12.2** | **60.9 / 55.8 / 94.4** *(ping+AI)* | 40.8 / 19.6 | **51.6 / 6.7** | 31.5% / 268.4 MB |
+| #13 | **WebRTC (UDP)** — 2 tay (`inFlight=1`) | **11.3** | 66.6 / 58.7 / 109.9 *(ping+AI)* | 46.9 / 19.2 | **50.7 / 5.7** | 29.5% / 270.0 MB |
+| **#14** | **WebSocket Direct TLS (`inFlight=2`)** — **2 tay** | **13.4** | **92.2 / 80.0 / 147.0** *(E2E thật theo frame)* | 72.8 / 19.0 | 156.2 / 7.3 | 28.2% / 275.6 MB |
+
+### Phát hiện quan trọng & Khắc phục `v6.1-webrtc-sharpness`
+- **Hiệu năng mạng vượt trội của WebRTC & `v4` WebSocket:**
+  - So với `v3` WebSocket 2 tay (`5.3 FPS`, E2E `189.2 ms`, `p95: 558 ms`), `v4` WebSocket Direct TLS + `inFlight=2` tăng tốc lên **`13.4 FPS`** và giảm E2E xuống **`92.2 ms`** (`p95: 147 ms`).
+  - WebRTC UDP giảm băng thông uplink tới **3×** (`156.2 → 50.8 KB/s`) và giảm `p95` UDP RTT xuống **`71–94 ms`**.
+- **Nhược điểm thực tế phát hiện ở `v6` WebRTC (nhận diện mở bàn tay chậm 1–3 giây):**
+  1. **Mờ ảnh liên khung hình (inter-frame blur) ở bitrate thấp (`450 kbps` trên track 640×480/720p):** Khi mở bàn tay nhanh, bộ mã hóa P-frame H.264/VP8 làm nhòe các ngón tay cho tới khi giữ yên hoặc có keyframe (I-frame) mới; trong khi WebSocket gửi ảnh I-frame JPEG độc lập mỗi khung hình nên nhận diện mở tay tức thì.
+  2. **Độ trễ ẩn của jitter buffer + giải mã H.264:** Độ trễ video thực tế trong WebRTC cao hơn `DataChannel ping RTT` do còn hàng đợi mã hóa/jitter buffer.
+  3. **Méo tỷ lệ khung hình trong `OpenCloseCounter`:** Khi WebRTC gửi tỷ lệ 16:9 / portrait khác 4:3, phép tính `math.hypot()` trên tọa độ chuẩn hóa `[0..1]` bị lệch ngưỡng Open/Close.
+- **Khắc phục đã áp dụng (`v6.1-webrtc-sharpness`):**
+  - Đặt `videoTrack.contentHint = 'detail'`, nâng `maxBitrate` lên `1.2 Mbps` và hạ độ phân giải `scaleResolutionDownBy` xuống `~360px` để tập trung bitrate vào độ sắc nét của ngón tay.
+  - Sửa `OpenCloseCounter.update()` nhân tọa độ `(x, y)` với kích thước pixel thực `(frame_w, frame_h)` để ngưỡng Open/Close bất biến theo mọi tỷ lệ khung hình (4:3, 16:9, portrait).
 
 ---
 

@@ -4,7 +4,7 @@ export type PacingMode = 'adaptive' | 'fixed'
 export type ImageFormat = 'jpeg' | 'webp'
 export type TransportMode = 'webrtc' | 'websocket'
 
-export const BENCHMARK_ITERATION = 'v6-webrtc-datachannel'
+export const BENCHMARK_ITERATION = 'v6.1-webrtc-sharpness'
 
 export interface HandResult {
   handedness: string
