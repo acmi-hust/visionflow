@@ -29,8 +29,8 @@ const emit = defineEmits<{
           v-model="config.transport"
           class="w-full rounded-md border border-teal-500/50 bg-slate-950 px-2.5 py-1.5 font-medium text-teal-200"
         >
-          <option value="webrtc">WebRTC (UDP H.264/VP8 + Unordered DataChannel, v6)</option>
-          <option value="websocket">WebSocket (Direct TLS TCP + Binary VFR1, v4)</option>
+          <option value="webrtc">WebRTC (UDP H.264/VP8 + DataChannel, Tailscale/LAN)</option>
+          <option value="websocket">WebSocket (TLS TCP + Binary VFR2, works everywhere)</option>
         </select>
       </label>
 

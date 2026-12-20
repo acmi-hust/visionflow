@@ -191,3 +191,25 @@ export function defaultWsUrl(): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${proto}//${window.location.host}/ws`
 }
+
+/**
+ * Default to WebRTC on direct/Tailscale/LAN origins where UDP ICE succeeds,
+ * and default to WebSocket on public HTTP/TLS tunnel hosts (e.g. Cloudflare Tunnel)
+ * that only proxy TCP HTTPS/WebSocket.
+ */
+export function defaultTransportMode(): 'webrtc' | 'websocket' {
+  const host = window.location.hostname.toLowerCase()
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.ts.net') ||
+    host.endsWith('.local') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^100\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    return 'webrtc'
+  }
+  return 'websocket'
+}

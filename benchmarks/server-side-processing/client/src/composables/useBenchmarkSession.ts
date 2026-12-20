@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { CameraPipeline, detectWebpEncodeSupport } from '../engine/cameraPipeline'
 import { MetricsTracker } from '../engine/metrics'
 import { fetchServerInfo, persistBenchmarkRun } from '../services/api'
-import { defaultWsUrl } from '../services/protocol'
+import { defaultTransportMode, defaultWsUrl } from '../services/protocol'
 import { WebRtcClient } from '../services/webrtcClient'
 import { WsClient, type WsStatus } from '../services/wsClient'
 import type {
@@ -39,7 +39,7 @@ export function useBenchmarkSession() {
   const lastSaveStatus = ref<string | null>(null)
 
   const config = reactive<StreamConfig>({
-    transport: 'webrtc',
+    transport: defaultTransportMode(),
     resolution: '320x240',
     imageFormat: 'jpeg',
     jpegQuality: 0.55,
