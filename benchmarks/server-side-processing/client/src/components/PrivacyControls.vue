@@ -17,7 +17,7 @@ const modes: { id: DisplayMode; label: string; desc: string }[] = [
   { id: 'original', label: 'Original', desc: 'Raw local camera' },
   { id: 'processed', label: 'Processed', desc: 'With image filter' },
   { id: 'ai-overlay', label: 'AI Overlay', desc: 'Video + 21 landmarks' },
-  { id: 'skeleton-only', label: 'Skeleton Only', desc: 'Privacy lock (0 upload)' },
+  { id: 'skeleton-only', label: 'Skeleton Only', desc: 'Hide video, show 21 lms' },
 ]
 </script>
 
@@ -29,7 +29,7 @@ const modes: { id: DisplayMode; label: string; desc: string }[] = [
           Privacy &amp; Consent Controls (BRD §3.5 &amp; §4.2)
         </h2>
         <p class="text-xs text-slate-400">
-          Frames are never sent without explicit consent and are hard-blocked in Skeleton Only mode.
+          Frames are only sent to the AI server when explicit consent is enabled.
         </p>
       </div>
       <span
@@ -37,9 +37,7 @@ const modes: { id: DisplayMode; label: string; desc: string }[] = [
         :class="
           isUploading
             ? 'bg-teal-500/15 text-teal-300 ring-1 ring-teal-500/40'
-            : displayMode === 'skeleton-only'
-              ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40'
-              : 'bg-slate-800 text-slate-300 ring-1 ring-slate-700'
+            : 'bg-slate-800 text-slate-300 ring-1 ring-slate-700'
         "
       >
         <span
@@ -47,19 +45,15 @@ const modes: { id: DisplayMode; label: string; desc: string }[] = [
           :class="
             isUploading
               ? 'bg-teal-400 animate-pulse'
-              : displayMode === 'skeleton-only'
-                ? 'bg-amber-400'
-                : 'bg-slate-500'
+              : 'bg-slate-500'
           "
         />
         {{
-          displayMode === 'skeleton-only'
-            ? 'Upload Blocked (Skeleton Only)'
-            : isUploading
-              ? 'Streaming Frames to Server'
-              : wsStatus === 'connecting'
-                ? 'Connecting WS...'
-                : 'Local Only (0 KB/s Upload)'
+          isUploading
+            ? 'Streaming Frames to Server'
+            : wsStatus === 'connecting'
+              ? 'Connecting WS...'
+              : 'Local Only (0 KB/s Upload)'
         }}
       </span>
     </div>
@@ -117,7 +111,7 @@ const modes: { id: DisplayMode; label: string; desc: string }[] = [
       v-if="displayMode === 'skeleton-only'"
       class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
     >
-      <strong>BRD §4.2 Privacy Constraint Verified:</strong> In <code>Skeleton Only</code> mode, the client refuses to send any image frames to the server (<code>0 KB/s</code> uplink). Server-side AI therefore cannot run in this mode — a key architectural limitation vs Client-side processing.
+      <strong>Privacy Advisory (BRD §4.2):</strong> Raw video is hidden locally, but Server-side Processing still transmits camera frames to the AI server to extract landmarks. For production <code>Skeleton Only</code> privacy, BRD §4.2 recommends avoiding server image upload (prefer client-side processing).
     </div>
   </section>
 </template>

@@ -96,7 +96,7 @@ async def info() -> dict[str, Any]:
             "stores_frames": False,
             "logs_frames_or_landmarks": False,
             "requires_explicit_consent": True,
-            "skeleton_only_blocks_upload": True,
+            "skeleton_only_advisory": True,
         },
     }
 

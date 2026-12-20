@@ -19,7 +19,7 @@ Browser (Vue 3 + TS + Canvas)                 Python FastAPI Server (OpenCV + Me
 
 ### Privacy & BRD §3.5 / §4.2 Compliance
 - **Explicit Consent Gate:** Frame upload is **OFF by default**. Both client and server (`?consent=1`) enforce consent before accepting frames. Revoking consent immediately stops frame streaming and closes the WebSocket.
-- **Skeleton Only Hard-Block:** Switching to `Skeleton Only` (BRD §3.1 / §4.2) immediately terminates frame upload (`0 KB/s` uplink) and demonstrates why Server-side Processing cannot run AI inference in `Skeleton Only` mode without violating BRD §4.2.
+- **Skeleton Only Privacy Advisory:** Switching to `Skeleton Only` (BRD §3.1 / §4.2) hides the camera video locally and renders the 21 hand landmarks on a dark grid while displaying a non-blocking BRD §4.2 advisory banner noting that server-side inference still transmits frames to the server (recommending client-side processing for true privacy in production).
 - **Zero Storage / Zero PII Logging:** Frames and landmark coordinates are processed strictly in memory and never written to disk or logs.
 
 ---

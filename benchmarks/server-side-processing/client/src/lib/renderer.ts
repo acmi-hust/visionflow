@@ -55,34 +55,41 @@ export function renderFrameToCanvas(params: {
   ctx.save()
   ctx.clearRect(0, 0, width, height)
 
-  // Skeleton Only mode (BRD §4.2): NEVER display or upload raw video
+  // Skeleton Only mode: hide raw video locally, render 21 landmarks on dark grid
   if (displayMode === 'skeleton-only') {
     ctx.fillStyle = '#090f1a'
     ctx.fillRect(0, 0, width, height)
     drawGrid(ctx, width, height)
 
-    // Privacy explanation badge inside canvas
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.15)'
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)'
+    if (serverConsent) {
+      drawHands(ctx, hands, width, height, mirror)
+      if (exercise) {
+        drawExerciseHud(ctx, exercise, width)
+      }
+      ctx.restore()
+      return
+    }
+
+    // Prompt to enable consent if not yet streaming
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.12)'
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)'
     ctx.lineWidth = 1.5
-    const boxW = Math.min(width - 32, 460)
-    const boxH = 104
+    const boxW = Math.min(width - 32, 420)
+    const boxH = 80
     const boxX = (width - boxW) / 2
     const boxY = (height - boxH) / 2
     roundRect(ctx, boxX, boxY, boxW, boxH, 12)
     ctx.fill()
     ctx.stroke()
 
-    ctx.fillStyle = '#fbbf24'
-    ctx.font = '600 15px ui-sans-serif, system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText('PRIVACY GUARD ACTIVE — SKELETON ONLY (BRD §4.2)', width / 2, boxY + 32)
-
     ctx.fillStyle = '#e2e8f0'
-    ctx.font = '13px ui-sans-serif, system-ui, sans-serif'
-    ctx.fillText('Raw camera frames are blocked from server upload (0 KB/s).', width / 2, boxY + 58)
+    ctx.font = '600 14px ui-sans-serif, system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText('SKELETON ONLY VIEW', width / 2, boxY + 30)
+
     ctx.fillStyle = '#94a3b8'
-    ctx.fillText('Server-side AI cannot infer without frames → switch to Client-side for Skeleton Only.', width / 2, boxY + 80)
+    ctx.font = '12px ui-sans-serif, system-ui, sans-serif'
+    ctx.fillText('Enable the Consent toggle above to stream frames and render landmarks.', width / 2, boxY + 54)
 
     ctx.restore()
     return
