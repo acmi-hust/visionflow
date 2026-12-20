@@ -49,9 +49,10 @@ export class WebRtcClient {
     const gen = ++this.generation
     this.cb.onStatus('connecting', null)
 
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    })
+    const iceServers = await this.fetchIceServers()
+    if (gen !== this.generation) return
+
+    const pc = new RTCPeerConnection({ iceServers })
     this.pc = pc
 
     // 1. Unordered, unreliable DataChannel for high-frequency binary VFR2 landmarks
@@ -122,7 +123,7 @@ export class WebRtcClient {
       if (gen !== this.generation) return
       if (pc.connectionState === 'failed') {
         this.stopTelemetryTimers()
-        this.cb.onStatus('error', 'WebRTC ICE connection failed (check UDP / Tailscale)')
+        this.cb.onStatus('error', 'WebRTC ICE connection failed (try WebSocket fallback)')
       } else if (pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
         this.stopTelemetryTimers()
         this.cb.onStatus('disconnected', null)
@@ -163,7 +164,7 @@ export class WebRtcClient {
     try {
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
-      await this.waitForIceGathering(pc, 2000)
+      await this.waitForIceGathering(pc, 3500)
 
       if (gen !== this.generation) return
 
@@ -195,6 +196,27 @@ export class WebRtcClient {
         'error',
         err instanceof Error ? err.message : 'WebRTC signaling failed'
       )
+    }
+  }
+
+  private async fetchIceServers(): Promise<RTCIceServer[]> {
+    const fallback: RTCIceServer[] = [
+      { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
+    ]
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 3000)
+    try {
+      const resp = await fetch('/api/webrtc/ice-servers', { signal: ctrl.signal })
+      if (!resp.ok) return fallback
+      const data = await resp.json()
+      if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+        return data.iceServers as RTCIceServer[]
+      }
+      return fallback
+    } catch {
+      return fallback
+    } finally {
+      window.clearTimeout(timer)
     }
   }
 

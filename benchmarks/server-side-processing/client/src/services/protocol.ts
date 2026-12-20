@@ -193,23 +193,9 @@ export function defaultWsUrl(): string {
 }
 
 /**
- * Default to WebRTC on direct/Tailscale/LAN origins where UDP ICE succeeds,
- * and default to WebSocket on public HTTP/TLS tunnel hosts (e.g. Cloudflare Tunnel)
- * that only proxy TCP HTTPS/WebSocket.
+ * Default to WebRTC everywhere now that STUN + Cloudflare Realtime TURN
+ * handles both direct P2P (LAN/Tailscale/Vietnam Wi-Fi) and strict NAT relays.
  */
 export function defaultTransportMode(): 'webrtc' | 'websocket' {
-  const host = window.location.hostname.toLowerCase()
-  if (
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    host.endsWith('.ts.net') ||
-    host.endsWith('.local') ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^100\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-  ) {
-    return 'webrtc'
-  }
-  return 'websocket'
+  return 'webrtc'
 }

@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from download_model import ensure_model
 
+from .ice import get_ice_servers
 from .processor import HandSessionProcessor, pack_binary_result
 from .recorder import BackgroundVideoRecorder
 from .telemetry import ServerTelemetry
@@ -197,6 +198,14 @@ async def get_recording(filename: str):
     if not str(target).startswith(str(RECORDINGS_DIR.resolve())) or not target.is_file():
         return JSONResponse({"error": "Recording not found"}, status_code=404)
     return FileResponse(target, media_type="video/mp4", filename=filename)
+
+
+@app.get("/api/webrtc/ice-servers")
+async def webrtc_ice_servers() -> JSONResponse:
+    """Mint short-lived STUN/TURN credentials for browser RTCPeerConnection."""
+    loop = asyncio.get_running_loop()
+    servers, turn_enabled = await loop.run_in_executor(executor, get_ice_servers)
+    return JSONResponse({"iceServers": servers, "turn_enabled": turn_enabled})
 
 
 @app.post("/api/webrtc/offer")

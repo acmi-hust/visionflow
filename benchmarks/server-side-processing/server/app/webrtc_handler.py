@@ -15,12 +15,12 @@ import av
 from aiortc import (
     RTCConfiguration,
     RTCDataChannel,
-    RTCIceServer,
     RTCPeerConnection,
     RTCSessionDescription,
 )
 from aiortc.mediastreams import MediaStreamError
 
+from .ice import get_ice_servers, to_aiortc_ice_servers
 from .processor import HandSessionProcessor, pack_binary_result
 from .recorder import BackgroundVideoRecorder
 from .telemetry import ServerTelemetry
@@ -60,21 +60,25 @@ class WebRtcManager:
         }
 
         session_id = uuid.uuid4().hex[:8]
+        loop = asyncio.get_running_loop()
+        raw_ice, turn_enabled = await loop.run_in_executor(self._executor, get_ice_servers)
         pc = RTCPeerConnection(
-            configuration=RTCConfiguration(
-                iceServers=[RTCIceServer(urls=["stun:stun.l.google.com:19302"])]
-            )
+            configuration=RTCConfiguration(iceServers=to_aiortc_ice_servers(raw_ice))
         )
         self._pcs[session_id] = pc
 
-        loop = asyncio.get_running_loop()
         processor = await loop.run_in_executor(
             self._executor, HandSessionProcessor, model_path, cfg["max_hands"]
         )
         recorder = BackgroundVideoRecorder(self._recordings_dir)
 
         active = self._telemetry.client_connected()
-        logger.info("WebRTC session %s created (active=%d)", session_id, active)
+        logger.info(
+            "WebRTC session %s created (active=%d, turn=%s)",
+            session_id,
+            active,
+            turn_enabled,
+        )
 
         channel_ref: list[RTCDataChannel | None] = [None]
         stop_evt = asyncio.Event()
@@ -276,8 +280,8 @@ class WebRtcManager:
         answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
 
-        # Wait briefly for ICE gathering to finish (non-trickle SDP for universal browser compat)
-        for _ in range(30):
+        # Wait briefly for ICE gathering (STUN + TURN relay) to finish
+        for _ in range(60):
             if pc.iceGatheringState == "complete":
                 break
             await asyncio.sleep(0.05)

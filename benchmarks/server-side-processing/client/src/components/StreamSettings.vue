@@ -29,8 +29,8 @@ const emit = defineEmits<{
           v-model="config.transport"
           class="w-full rounded-md border border-teal-500/50 bg-slate-950 px-2.5 py-1.5 font-medium text-teal-200"
         >
-          <option value="webrtc">WebRTC (UDP H.264/VP8 + DataChannel, Tailscale/LAN)</option>
-          <option value="websocket">WebSocket (TLS TCP + Binary VFR2, works everywhere)</option>
+          <option value="webrtc">WebRTC (UDP/TURN H.264/VP8 + DataChannel, v6.4)</option>
+          <option value="websocket">WebSocket (TLS TCP + Binary VFR2, fallback)</option>
         </select>
       </label>
 
@@ -108,7 +108,9 @@ const emit = defineEmits<{
         >
           <option :value="1">1 (Lowest latency)</option>
           <option :value="2">2 (Pipelined)</option>
-          <option :value="3">3 (High RTT WAN)</option>
+          <option :value="3">3 (Moderate RTT WAN)</option>
+          <option :value="4">4 (High RTT WAN)</option>
+          <option :value="6">6 (Intercontinental Tunnel)</option>
         </select>
       </label>
 

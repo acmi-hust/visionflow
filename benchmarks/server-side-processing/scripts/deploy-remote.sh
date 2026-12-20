@@ -21,6 +21,7 @@ rsync -az --delete \
   --exclude 'node_modules' \
   --exclude 'server/models/*.task' \
   --exclude 'server/data' \
+  --exclude 'server/.env*' \
   --exclude 'certs' \
   "$ROOT_DIR/" "${REMOTE_HOST}:${REMOTE_DIR}/"
 
