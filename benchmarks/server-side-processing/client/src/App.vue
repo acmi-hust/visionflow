@@ -14,6 +14,7 @@ const {
   wsStatus,
   wsError,
   serverInfo,
+  webpSupported,
   detectedHandsCount,
   repCount,
   config,
@@ -121,6 +122,7 @@ const {
           v-model:benchmark-label="benchmarkLabel"
           v-model:ws-url="wsUrl"
           :camera-active="cameraActive"
+          :webp-supported="webpSupported"
           @reconnect="reconnectWs"
         />
       </div>

@@ -1,8 +1,9 @@
 export type DisplayMode = 'original' | 'processed' | 'ai-overlay' | 'skeleton-only'
 export type FilterMode = 0 | 1 | 2 | 3
 export type PacingMode = 'adaptive' | 'fixed'
+export type ImageFormat = 'jpeg' | 'webp'
 
-export const BENCHMARK_ITERATION = 'v1-ack-pacing'
+export const BENCHMARK_ITERATION = 'v2-payload-tuning'
 
 export interface HandResult {
   handedness: string
@@ -63,7 +64,8 @@ export interface ServerFrameResponse {
 }
 
 export interface StreamConfig {
-  resolution: '320x240' | '480x360' | '640x480' | '960x720'
+  resolution: '256x192' | '320x240' | '480x360' | '640x480' | '960x720'
+  imageFormat: ImageFormat
   jpegQuality: number
   targetFps: number
   pacingMode: PacingMode
@@ -78,6 +80,7 @@ export interface StreamConfig {
 export interface LiveMetrics {
   videoFps: number
   aiFps: number
+  clientEncodeAvgMs: number
   e2eAvgMs: number
   e2eP50Ms: number
   e2eP95Ms: number
@@ -113,6 +116,7 @@ export interface BenchmarkSummary {
   metrics: {
     video_fps_avg: number
     ai_fps_avg: number
+    client_encode_avg_ms: number
     e2e_avg_ms: number
     e2e_p50_ms: number
     e2e_p95_ms: number

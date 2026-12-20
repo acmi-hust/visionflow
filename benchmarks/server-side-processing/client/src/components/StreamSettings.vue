@@ -6,6 +6,7 @@ defineProps<{
   benchmarkLabel: string
   wsUrl: string
   cameraActive: boolean
+  webpSupported: boolean
 }>()
 
 const emit = defineEmits<{
@@ -28,10 +29,24 @@ const emit = defineEmits<{
           v-model="config.resolution"
           class="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
         >
-          <option value="320x240">320 &times; 240 (Low BW)</option>
-          <option value="480x360">480 &times; 360 (Balanced)</option>
+          <option value="256x192">256 &times; 192 (MediaPipe Native)</option>
+          <option value="320x240">320 &times; 240 (Balanced Low BW)</option>
+          <option value="480x360">480 &times; 360 (Standard)</option>
           <option value="640x480">640 &times; 480 (VGA)</option>
           <option value="960x720">960 &times; 720 (HD)</option>
+        </select>
+      </label>
+
+      <label class="space-y-1">
+        <span class="text-slate-400">Encode Format</span>
+        <select
+          v-model="config.imageFormat"
+          class="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+        >
+          <option value="webp" :disabled="!webpSupported">
+            WebP {{ webpSupported ? '(~30% smaller)' : '(unsupported on iOS)' }}
+          </option>
+          <option value="jpeg">JPEG (universal)</option>
         </select>
       </label>
 
@@ -48,9 +63,9 @@ const emit = defineEmits<{
         </select>
       </label>
 
-      <label class="space-y-1 col-span-2">
+      <label class="space-y-1">
         <div class="flex justify-between">
-          <span class="text-slate-400">JPEG Quality</span>
+          <span class="text-slate-400">Quality</span>
           <span class="font-mono text-slate-200">{{ Math.round(config.jpegQuality * 100) }}%</span>
         </div>
         <input
@@ -59,7 +74,7 @@ const emit = defineEmits<{
           min="0.3"
           max="0.9"
           step="0.05"
-          class="w-full accent-teal-500"
+          class="w-full accent-teal-500 mt-1.5"
         />
       </label>
 

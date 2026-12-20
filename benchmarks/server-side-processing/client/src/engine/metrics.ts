@@ -20,6 +20,7 @@ interface BenchmarkRecord {
   uplinkBytes: number
   downlinkBytes: number
   frameSizes: number[]
+  encodeMs: number[]
   e2eMs: number[]
   netRttMs: number[]
   serverInferMs: number[]
@@ -54,6 +55,7 @@ export class MetricsTracker {
   private uplinkBytes: TimedSample[] = []
   private downlinkBytes: TimedSample[] = []
   private frameSizeBytes: number[] = []
+  private encodeSamples: number[] = []
 
   private e2eSamples: number[] = []
   private netRttSamples: number[] = []
@@ -81,6 +83,7 @@ export class MetricsTracker {
     this.uplinkBytes = []
     this.downlinkBytes = []
     this.frameSizeBytes = []
+    this.encodeSamples = []
     this.e2eSamples = []
     this.netRttSamples = []
     this.decodeSamples = []
@@ -101,17 +104,19 @@ export class MetricsTracker {
     }
   }
 
-  recordSentFrame(now: number, byteLength: number): void {
+  recordSentFrame(now: number, byteLength: number, encodeMs = 0): void {
     this.sentFrames += 1
     this.inFlight += 1
     this.uplinkBytes.push({ t: now, value: byteLength })
     this.pruneSamples(this.uplinkBytes, now)
     this.frameSizeBytes.push(byteLength)
     if (this.frameSizeBytes.length > 60) this.frameSizeBytes.shift()
+    this.pushRing(this.encodeSamples, encodeMs, 90)
 
     if (this.activeRecord) {
       this.activeRecord.uplinkBytes += byteLength
       this.activeRecord.frameSizes.push(byteLength)
+      this.activeRecord.encodeMs.push(encodeMs)
     }
   }
 
@@ -176,6 +181,7 @@ export class MetricsTracker {
       uplinkBytes: 0,
       downlinkBytes: 0,
       frameSizes: [],
+      encodeMs: [],
       e2eMs: [],
       netRttMs: [],
       serverInferMs: [],
@@ -215,6 +221,7 @@ export class MetricsTracker {
       metrics: {
         video_fps_avg: round1(rec.videoFrames / elapsedS),
         ai_fps_avg: round1(recv / elapsedS),
+        client_encode_avg_ms: round1(avg(rec.encodeMs)),
         e2e_avg_ms: round1(avg(rec.e2eMs)),
         e2e_p50_ms: round1(percentile(rec.e2eMs, 50)),
         e2e_p95_ms: round1(percentile(rec.e2eMs, 95)),
@@ -249,6 +256,7 @@ export class MetricsTracker {
     return {
       videoFps: round1(this.videoTs.length / winS),
       aiFps: round1(this.aiTs.length / winS),
+      clientEncodeAvgMs: round1(avg(this.encodeSamples)),
       e2eAvgMs: round1(avg(this.e2eSamples)),
       e2eP50Ms: round1(percentile(this.e2eSamples, 50)),
       e2eP95Ms: round1(percentile(this.e2eSamples, 95)),
@@ -303,10 +311,10 @@ export function formatSummaryMarkdown(s: BenchmarkSummary): string {
   const m = s.metrics
   return [
     `### Benchmark Run: ${s.label} [${s.iteration}] (${s.device_type.toUpperCase()})`,
-    `- **Target Server:** \`${s.server_host}\` | **Config:** \`${s.config.resolution}\`, JPEG \`${s.config.jpegQuality}\`, Target \`${s.config.targetFps} FPS\` (\`${s.config.pacingMode}\`), Filter \`${s.config.filterMode}\`, ReturnFrame \`${s.config.returnProcessedFrame}\`, Duration \`${s.duration_s}s\``,
+    `- **Target Server:** \`${s.server_host}\` | **Config:** \`${s.config.resolution}\`, \`${s.config.imageFormat.toUpperCase()} Q${Math.round(s.config.jpegQuality * 100)}\`, Target \`${s.config.targetFps} FPS\` (\`${s.config.pacingMode}\`), Filter \`${s.config.filterMode}\`, ReturnFrame \`${s.config.returnProcessedFrame}\`, Duration \`${s.duration_s}s\``,
     `- **Video FPS:** ${m.video_fps_avg} FPS`,
     `- **AI Inference FPS:** ${m.ai_fps_avg} FPS`,
-    `- **E2E Latency (RTT + inference):** avg ${m.e2e_avg_ms} ms (p50: ${m.e2e_p50_ms} ms, p95: ${m.e2e_p95_ms} ms) — Network RTT: ${m.network_rtt_avg_ms} ms | Server total: ${m.server_total_avg_ms} ms (MediaPipe: ${m.server_inference_avg_ms} ms)`,
+    `- **E2E Latency (RTT + inference):** avg ${m.e2e_avg_ms} ms (p50: ${m.e2e_p50_ms} ms, p95: ${m.e2e_p95_ms} ms) — Client Encode: ${m.client_encode_avg_ms} ms | Network RTT: ${m.network_rtt_avg_ms} ms | Server total: ${m.server_total_avg_ms} ms (MediaPipe: ${m.server_inference_avg_ms} ms)`,
     `- **Server CPU / RAM:** System ${m.server_cpu_avg_percent}% (Proc ${m.server_proc_cpu_avg_percent}%), RAM ${m.server_ram_avg_mb} MB (Active clients: ${m.server_active_clients})`,
     `- **Client JS Heap:** ${m.client_heap_mb !== null ? `${m.client_heap_mb} MB` : 'N/A (Safari)'}`,
     `- **Network Bandwidth:** Uplink ${m.uplink_kbps} KB/s (avg ${m.avg_frame_kb} KB/frame) | Downlink ${m.downlink_kbps} KB/s`,

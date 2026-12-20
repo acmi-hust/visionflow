@@ -11,9 +11,24 @@ export interface PipelineOptions {
   getConfig: () => StreamConfig
   getDisplayMode: () => DisplayMode
   canSendFrame: () => boolean
-  onSendPacket: (packet: ArrayBuffer, sendPerfMs: number) => void
+  onSendPacket: (packet: ArrayBuffer, sendPerfMs: number, encodeMs: number) => void
   onFrameDropped: () => void
   onVideoFrameRendered: (nowPerfMs: number) => void
+}
+
+/** Probe whether canvas.toBlob actually encodes image/webp (iOS Safari silently falls back to PNG). */
+export async function detectWebpEncodeSupport(): Promise<boolean> {
+  try {
+    const c = document.createElement('canvas')
+    c.width = 4
+    c.height = 4
+    const blob = await new Promise<Blob | null>((resolve) =>
+      c.toBlob(resolve, 'image/webp', 0.6)
+    )
+    return blob !== null && blob.type === 'image/webp'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -268,19 +283,28 @@ export class CameraPipeline {
 
     const cfg = this.opts.getConfig()
     this.encoding = true
-    this.lastSendStartMs = performance.now()
+    const tCaptureStart = performance.now()
+    this.lastSendStartMs = tCaptureStart
     try {
       const w = this.captureCanvas.width
       const h = this.captureCanvas.height
       this.captureCtx.drawImage(this.videoEl, 0, 0, w, h)
 
-      const blob = await new Promise<Blob | null>((resolve) =>
-        this.captureCanvas!.toBlob(resolve, 'image/jpeg', cfg.jpegQuality)
+      const requestedMime = cfg.imageFormat === 'webp' ? 'image/webp' : 'image/jpeg'
+      let blob = await new Promise<Blob | null>((resolve) =>
+        this.captureCanvas!.toBlob(resolve, requestedMime, cfg.jpegQuality)
       )
+      // Safety net: if browser ignored image/webp and returned huge PNG, re-encode as JPEG
+      if (blob && requestedMime === 'image/webp' && blob.type !== 'image/webp') {
+        blob = await new Promise<Blob | null>((resolve) =>
+          this.captureCanvas!.toBlob(resolve, 'image/jpeg', cfg.jpegQuality)
+        )
+      }
       if (!blob || !this.active || !this.opts.canSendFrame()) return
 
       const jpegBytes = new Uint8Array(await blob.arrayBuffer())
       const sendPerfMs = performance.now()
+      const encodeMs = Math.max(0, sendPerfMs - tCaptureStart)
       const packet = packFramePacket({
         seq: ++this.seq,
         clientSendMs: sendPerfMs,
@@ -292,7 +316,7 @@ export class CameraPipeline {
         jpegBytes,
       })
 
-      this.opts.onSendPacket(packet, sendPerfMs)
+      this.opts.onSendPacket(packet, sendPerfMs, encodeMs)
     } finally {
       this.encoding = false
       // If maxInFlight > 1 allows pipelining, schedule the next frame right away

@@ -37,12 +37,13 @@ const copied = ref(false)
 
 const latencyBreakdown = computed(() => {
   const m = metrics.value
-  const total = Math.max(1, m.e2eAvgMs)
-  const netPct = Math.min(100, (m.networkRttAvgMs / total) * 100)
-  const decPct = Math.min(100 - netPct, (m.serverDecodeAvgMs / total) * 100)
-  const prePct = Math.min(100 - netPct - decPct, (m.serverPreprocessAvgMs / total) * 100)
-  const infPct = Math.max(0, 100 - netPct - decPct - prePct)
-  return { netPct, decPct, prePct, infPct }
+  const total = Math.max(1, m.clientEncodeAvgMs + m.e2eAvgMs)
+  const encPct = Math.min(100, (m.clientEncodeAvgMs / total) * 100)
+  const netPct = Math.min(100 - encPct, (m.networkRttAvgMs / total) * 100)
+  const decPct = Math.min(100 - encPct - netPct, (m.serverDecodeAvgMs / total) * 100)
+  const prePct = Math.min(100 - encPct - netPct - decPct, (m.serverPreprocessAvgMs / total) * 100)
+  const infPct = Math.max(0, 100 - encPct - netPct - decPct - prePct)
+  return { encPct, netPct, decPct, prePct, infPct }
 })
 
 async function copyMarkdown(): Promise<void> {
@@ -150,8 +151,9 @@ async function copyMarkdown(): Promise<void> {
     <!-- Latency Breakdown Bar -->
     <div class="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
       <div class="flex flex-wrap justify-between text-xs">
-        <span class="text-slate-300 font-medium">Latency Breakdown</span>
+        <span class="text-slate-300 font-medium">5-Stage Latency Breakdown</span>
         <span class="font-mono text-slate-400">
+          Encode {{ metrics.clientEncodeAvgMs.toFixed(1) }}ms &bull;
           Net RTT {{ metrics.networkRttAvgMs.toFixed(1) }}ms &bull;
           Decode {{ metrics.serverDecodeAvgMs.toFixed(1) }}ms &bull;
           Filter {{ metrics.serverPreprocessAvgMs.toFixed(1) }}ms &bull;
@@ -159,8 +161,9 @@ async function copyMarkdown(): Promise<void> {
         </span>
       </div>
       <div class="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div class="bg-fuchsia-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.encPct}%` }" title="Client Capture + Encode" />
         <div class="bg-sky-500 transition-all duration-200" :style="{ width: `${latencyBreakdown.netPct}%` }" title="Network RTT" />
-        <div class="bg-indigo-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.decPct}%` }" title="JPEG Decode" />
+        <div class="bg-indigo-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.decPct}%` }" title="Server Decode" />
         <div class="bg-amber-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.prePct}%` }" title="OpenCV Filter" />
         <div class="bg-teal-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.infPct}%` }" title="MediaPipe Inference" />
       </div>

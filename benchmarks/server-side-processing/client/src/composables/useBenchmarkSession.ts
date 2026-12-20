@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { CameraPipeline } from '../engine/cameraPipeline'
+import { CameraPipeline, detectWebpEncodeSupport } from '../engine/cameraPipeline'
 import { MetricsTracker } from '../engine/metrics'
 import { fetchServerInfo, persistBenchmarkRun } from '../services/api'
 import { defaultWsUrl } from '../services/protocol'
@@ -23,6 +23,7 @@ export function useBenchmarkSession() {
   const wsStatus = ref<WsStatus>('disconnected')
   const wsError = ref<string | null>(null)
   const serverInfo = ref<ServerInfo | null>(null)
+  const webpSupported = ref(false)
   const detectedHandsCount = ref(0)
   const repCount = ref(0)
 
@@ -34,8 +35,9 @@ export function useBenchmarkSession() {
   const lastSaveStatus = ref<string | null>(null)
 
   const config = reactive<StreamConfig>({
-    resolution: '480x360',
-    jpegQuality: 0.65,
+    resolution: '320x240',
+    imageFormat: 'jpeg',
+    jpegQuality: 0.55,
     targetFps: 15,
     pacingMode: 'adaptive',
     maxInFlight: 1,
@@ -95,9 +97,9 @@ export function useBenchmarkSession() {
       }
       return true
     },
-    onSendPacket(packet, sendPerfMs) {
+    onSendPacket(packet, sendPerfMs, encodeMs) {
       if (wsClient.sendBinary(packet)) {
-        tracker.recordSentFrame(sendPerfMs, packet.byteLength)
+        tracker.recordSentFrame(sendPerfMs, packet.byteLength, encodeMs)
       }
     },
     onFrameDropped() {
@@ -191,7 +193,7 @@ export function useBenchmarkSession() {
     const host = serverInfo.value?.hostname || window.location.host
     const label =
       benchmarkLabel.value.trim() ||
-      `${config.resolution}@${config.targetFps}fps-q${Math.round(config.jpegQuality * 100)}`
+      `${config.resolution}@${config.targetFps}fps-${config.imageFormat}-q${Math.round(config.jpegQuality * 100)}`
     const summary = tracker.finishBenchmarkRecord(
       performance.now(),
       label,
@@ -220,6 +222,12 @@ export function useBenchmarkSession() {
     void fetchServerInfo().then((info) => {
       if (info) serverInfo.value = info
     })
+    void detectWebpEncodeSupport().then((supported) => {
+      webpSupported.value = supported
+      if (supported) {
+        config.imageFormat = 'webp'
+      }
+    })
   })
 
   onBeforeUnmount(() => {
@@ -235,6 +243,7 @@ export function useBenchmarkSession() {
     wsStatus,
     wsError,
     serverInfo,
+    webpSupported,
     detectedHandsCount,
     repCount,
     config,

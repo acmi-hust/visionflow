@@ -64,8 +64,8 @@ Because Server-side Processing tests offloading compute from weak edge devices, 
 | Iteration | Focus | Target Bottleneck | Status |
 | :--- | :--- | :--- | :--- |
 | **`v1-ack-pacing`** | ACK-driven adaptive frame pacing (replace fixed `setInterval` drop-quantization) | Idle wait gap after >67 ms frames; low AI FPS despite ~55–70 ms avg E2E | Completed (`b1b9569`) |
-| **`v2-payload-tuning`** | MediaPipe-matched resolutions (`256×192`, `320×240`) + WebP encoding option + capture-encode timing telemetry | Oversized 16–28 KB JPEGs causing Wi-Fi/TCP tail spikes (`p95`) | Next |
-| **`v3-binary-response`** | Binary Server→Client WebSocket protocol (packed `Float32` landmarks + raw binary JPEG/WebP frame + off-thread `createImageBitmap`, zero JSON/Base64) | Mode B +33% Base64 bloat & JSON parse overhead (fixes Mode B FPS/latency) | Planned |
+| **`v2-payload-tuning`** | MediaPipe-matched resolutions (`256×192`, `320×240`) + WebP encoding option + capture-encode timing telemetry | Oversized 16–28 KB JPEGs causing Wi-Fi/TCP tail spikes (`p95`) | Completed (`b09323f`) |
+| **`v3-binary-response`** | Disable `permessage-deflate` zlib + Binary Server→Client WebSocket protocol (packed `Float32` landmarks + raw binary JPEG + `createImageBitmap`) + cap preview canvas to `640×480` | Wasted zlib double-compression on JPEG, Mode B +33% Base64 bloat, mobile 1080p canvas contention | Next |
 | **`v4-visual-smoothing`** | Client-side 60 FPS landmark interpolation / One-Euro smoothing between server updates | Perceived motion jitter at 10–15 AI FPS | Planned |
 | **`v5-webrtc-analysis`** | WebRTC (UDP + H.264/VP8 + unordered DataChannel) vs WebSocket comparison / architectural recommendation | TCP head-of-line blocking (`p95` Wi-Fi spikes) & 5–10× uplink reduction | Planned |
 
@@ -90,3 +90,29 @@ Because Server-side Processing tests offloading compute from weak edge devices, 
 1. **Zero quantization waste (`dropped = 0`):** With `108.9 ms` E2E on Mobile (`inFlight=1`), the physical sequential ceiling is `1000 / 108.9 = 9.18 FPS`; `v1` achieved **`8.6 FPS` (94% of ceiling)** — whereas fixed `setInterval(67ms)` would have skipped every second tick (`134 ms` period → `~6–7 FPS`).
 2. **Mobile JPEG payload bloat uncovered (`27.8 KB/frame` vs `16.0 KB/frame` on Desktop!):** iOS WebKit's `canvas.toBlob('image/jpeg', 0.65)` produced **74% larger JPEGs** than Desktop Firefox at the exact same `480×360` Q65 (`239.7 KB/s` ≈ `1.92 Mbps` uplink at just 8.6 FPS!), driving **97.3 ms** transport RTT (`p95 = 226 ms`) vs only `10.8 ms` server inference.
 3. **Next hypothesis (`v2-payload-tuning`):** Shrinking upload resolution to MediaPipe's native scale (`256×192` / `320×240`) + lower JPEG Q50 / WebP will cut Mobile frames from `~28 KB` → `~5–8 KB`, directly reducing Mobile `NetRTT` and pushing Mobile AI FPS **above the BRD ≥ 10 FPS target**!
+
+---
+
+## Iteration `v2-payload-tuning` — MediaPipe-Matched Resolution, WebP & Encode Telemetry
+
+- **Hypothesis:** Because MediaPipe Hand Landmarker internally downscales to `192×192` / `224×224`, uploading `320×240` or `256×192` at `Q55` (and WebP where supported) reduces frame size by **3×–6×** (`16–28 KB` → `3.4–6.4 KB`), fitting each frame into a single Wi-Fi TX burst and slashing network RTT and `p95` tail spikes without losing hand-tracking accuracy.
+- **Changes:**
+  - Added `256×192 (MediaPipe Native)` resolution and set defaults to `320×240` + `Q55` in `client/src/composables/useBenchmarkSession.ts` & `StreamSettings.vue`.
+  - Added `imageFormat: 'webp' | 'jpeg'` with runtime `detectWebpEncodeSupport()` probe (`blob.type === 'image/webp'`) so Desktop uses WebP automatically while iOS WebKit safely stays on JPEG (avoiding silent PNG fallback).
+  - Added 5-stage latency instrumentation (`clientEncodeAvgMs` for `drawImage + toBlob + arrayBuffer`) in `cameraPipeline.ts`, `metrics.ts`, and `TelemetryHud.vue`.
+- **Automated Wire Verification (`hiep-macbook14` → `hiep-macbook16` Tailscale HTTPS, real hand photo):**
+  - `320×240 WEBP Q55`: **`4.2 KB/frame`**, steady-state E2E **`18.1 ms`** (Server `11.2 ms`), `hands=1`
+  - `256×192 WEBP Q55`: **`3.4 KB/frame`**, steady-state E2E **`20.6 ms`** (Server `10.0 ms`), `hands=1`
+  - `256×192 JPEG Q55`: **`4.8 KB/frame`**, steady-state E2E **`32.6 ms`** (Server `9.9 ms`), `hands=1`
+- **User Browser Run (`v2` vs `v1` on Mobile iOS 18.7, `hiep-macbook16` Tailscale HTTPS):**
+
+| Run # | Iteration & Config | Video FPS | AI FPS | Client Encode | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Frame KB | Up / Down (KB/s) |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| #6 | `v1`: Mobile `480×360` JPEG Q65 | 60.0 | 8.6 | — | 108.9 / 90 / 226 | 97.3 / 10.8 | 27.8 KB | 239.7 / 9.0 |
+| #7 | **`v2`: Mobile `320×240` JPEG Q55** | 60.0 | **9.2** (+7%) | **6.1 ms** | **101.8 / 85 / 193** (-6.5% / -15% p95) | **90.1** / 11.4 | **10.9 KB (-61%)** | **100.6 (-58%)** / 9.4 |
+
+### `v2` Key Diagnostic Discovery (Why NetRTT stayed ~90 ms on Mobile)
+- Cutting Mobile frame size by **61%** (`27.8 KB → 10.9 KB`) slashed uplink by **58%** (`240 → 101 KB/s`) and trimmed `p95` by **33 ms** (`226 → 193 ms`), yet `NetRTT` only moved from `97.3 ms` → `90.1 ms` even though `tailscale ping` to the iPhone (`[2001:ee0:...]:41641`) is **`24 ms`**!
+- Investigating the WebSocket handshake revealed **`uvicorn` was negotiating `Sec-WebSocket-Extensions: permessage-deflate`** — forcing BOTH the browser and server to run CPU **zlib compression/decompression on already-compressed JPEG frames**!
+- Additionally, on iPhone WebKit the display `<canvas>` was resizing to full native camera resolution (`1280×720` / `1920×1080`) and blitting at 60 FPS on the main thread, contending with WebSocket message dispatch, while Little's Law caps `inFlight=1` at `1000 / 101.8 = 9.8 FPS` regardless of server speed.
+- **Next (`v3-binary-response`):** Disable `permessage-deflate`, switch Server→Client to a compact **binary WebSocket protocol** (`~325 B` landmarks / raw binary JPEG + off-thread `createImageBitmap` for Mode B), and cap preview `<canvas>` to `640×480`.
