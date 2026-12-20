@@ -1,486 +1,42 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import DisplayModeBar from './components/DisplayModeBar.vue'
 import StreamSettings from './components/StreamSettings.vue'
 import TelemetryHud from './components/TelemetryHud.vue'
-import { MetricsTracker } from './lib/metrics'
-import { defaultWsUrl, packFramePacket } from './lib/protocol'
-import { renderFrameToCanvas } from './lib/renderer'
-import type {
-  BenchmarkSummary,
-  DisplayMode,
-  ExerciseResult,
-  HandResult,
-  LiveMetrics,
-  ServerFrameResponse,
-  ServerInfo,
-  StreamConfig,
-} from './types'
+import VideoStage from './components/VideoStage.vue'
+import { useBenchmarkSession } from './composables/useBenchmarkSession'
 
-// --- Reactive UI state (never holds high-frequency frame buffers) ---
-const videoRef = ref<HTMLVideoElement | null>(null)
-const canvasRef = ref<HTMLCanvasElement | null>(null)
-
-const cameraActive = ref(false)
-const cameraError = ref<string | null>(null)
-const displayMode = ref<DisplayMode>('ai-overlay')
-const wsUrl = ref(defaultWsUrl())
-const wsStatus = ref<'disconnected' | 'connecting' | 'connected' | 'error'>('disconnected')
-const wsError = ref<string | null>(null)
-const serverInfo = ref<ServerInfo | null>(null)
-const detectedHandsCount = ref(0)
-const repCount = ref(0)
-
-const config = reactive<StreamConfig>({
-  resolution: '480x360',
-  jpegQuality: 0.65,
-  targetFps: 15,
-  maxInFlight: 1,
-  filterMode: 0,
-  returnProcessedFrame: false,
-  maxHands: 1,
-  facingMode: 'user',
-  mirror: true,
-})
-
-const benchmarkDurationS = ref(20)
-const benchmarkRunning = ref(false)
-const benchmarkRemainingS = ref(0)
-const benchmarkLabel = ref('')
-const lastSummary = ref<BenchmarkSummary | null>(null)
-const lastSaveStatus = ref<string | null>(null)
-
-const metrics = ref<LiveMetrics>({
-  videoFps: 0,
-  aiFps: 0,
-  e2eAvgMs: 0,
-  e2eP50Ms: 0,
-  e2eP95Ms: 0,
-  networkRttAvgMs: 0,
-  serverDecodeAvgMs: 0,
-  serverPreprocessAvgMs: 0,
-  serverInferenceAvgMs: 0,
-  serverTotalAvgMs: 0,
-  uplinkKbps: 0,
-  downlinkKbps: 0,
-  avgFrameKb: 0,
-  clientHeapMb: null,
-  inFlight: 0,
-  droppedFrames: 0,
-  sentFrames: 0,
-  receivedFrames: 0,
-  serverCpuPercent: 0,
-  serverProcCpuPercent: 0,
-  serverProcCpuNormalizedPercent: 0,
-  serverRamMb: 0,
-  serverActiveClients: 0,
-})
-
-// --- Non-reactive realtime runtime objects (ADR-001) ---
-let mediaStream: MediaStream | null = null
-let ws: WebSocket | null = null
-let rafId: number | null = null
-let sendTimerId: number | null = null
-let hudTimerId: number | null = null
-let benchIntervalId: number | null = null
-let frameSeq = 0
-let encodingFrame = false
-let latestHands: HandResult[] = []
-let latestExercise: ExerciseResult | null = null
-let processedImg: HTMLImageElement | null = null
-let captureCanvas: HTMLCanvasElement | null = null
-let captureCtx: CanvasRenderingContext2D | null = null
-const tracker = new MetricsTracker()
-
-const isStreaming = computed(
-  () => cameraActive.value && wsStatus.value === 'connected'
-)
-
-function parseRes(res: StreamConfig['resolution']): [number, number] {
-  const [w, h] = res.split('x').map(Number)
-  return [w, h]
-}
-
-async function fetchServerInfo(): Promise<void> {
-  try {
-    const resp = await fetch('/api/info')
-    if (resp.ok) {
-      const data = await resp.json()
-      serverInfo.value = data.server
-    }
-  } catch {
-    // Will also receive server_info on WS ready
-  }
-}
-
-async function startCamera(): Promise<void> {
-  cameraError.value = null
-  stopCamera()
-
-  if (!navigator.mediaDevices?.getUserMedia) {
-    cameraError.value =
-      'getUserMedia() is unavailable. Ensure you are using HTTPS (Tailscale Serve/Caddy) or localhost.'
-    return
-  }
-
-  const [w, h] = parseRes(config.resolution)
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: Math.max(w, 640) },
-        height: { ideal: Math.max(h, 480) },
-        facingMode: config.facingMode,
-        frameRate: { ideal: 30 },
-      },
-      audio: false,
-    })
-
-    const video = videoRef.value
-    if (!video) return
-    video.srcObject = mediaStream
-    await video.play()
-    cameraActive.value = true
-    syncCaptureCanvas()
-    startRenderLoop()
-    connectWs()
-  } catch (err) {
-    cameraError.value =
-      err instanceof Error ? err.message : 'Unable to access camera.'
-  }
-}
-
-function stopCamera(): void {
-  if (rafId !== null) {
-    cancelAnimationFrame(rafId)
-    rafId = null
-  }
-  disconnectWs()
-  if (mediaStream) {
-    mediaStream.getTracks().forEach((t) => t.stop())
-    mediaStream = null
-  }
-  if (videoRef.value) {
-    videoRef.value.srcObject = null
-  }
-  cameraActive.value = false
-  latestHands = []
-  latestExercise = null
-  detectedHandsCount.value = 0
-}
-
-function syncCaptureCanvas(): void {
-  const [w, h] = parseRes(config.resolution)
-  if (!captureCanvas) {
-    captureCanvas = document.createElement('canvas')
-    captureCtx = captureCanvas.getContext('2d', { willReadFrequently: false })
-  }
-  captureCanvas.width = w
-  captureCanvas.height = h
-}
-
-function connectWs(): void {
-  disconnectWs()
-  wsError.value = null
-  wsStatus.value = 'connecting'
-
-  let sock: WebSocket
-  try {
-    sock = new WebSocket(wsUrl.value)
-    sock.binaryType = 'arraybuffer'
-  } catch (err) {
-    wsStatus.value = 'error'
-    wsError.value = err instanceof Error ? err.message : 'Invalid WebSocket URL'
-    return
-  }
-
-  ws = sock
-
-  sock.onopen = () => {
-    if (ws !== sock) return
-    wsStatus.value = 'connected'
-    wsError.value = null
-    tracker.clearInFlight()
-    startSendLoop()
-  }
-
-  sock.onmessage = (event: MessageEvent) => {
-    if (ws !== sock || typeof event.data !== 'string') return
-    const nowPerf = performance.now()
-    const byteLen = new TextEncoder().encode(event.data).byteLength
-    try {
-      const msg = JSON.parse(event.data)
-      if (msg.type === 'ready') {
-        if (msg.server_info) serverInfo.value = msg.server_info
-        return
-      }
-      if (msg.type === 'result') {
-        const res = msg as ServerFrameResponse
-        tracker.recordServerResponse(nowPerf, res, byteLen)
-        latestHands = res.hands
-        latestExercise = res.exercise
-        detectedHandsCount.value = res.hands.length
-        repCount.value = res.exercise.rep_count
-
-        if (res.processed_jpeg_b64) {
-          const img = new Image()
-          img.src = `data:image/jpeg;base64,${res.processed_jpeg_b64}`
-          processedImg = img
-        } else {
-          processedImg = null
-        }
-      } else if (msg.type === 'reps_reset') {
-        repCount.value = 0
-      } else if (msg.type === 'error') {
-        wsError.value = msg.message
-      }
-    } catch {
-      // Ignore malformed frame
-    }
-  }
-
-  sock.onerror = () => {
-    if (ws !== sock) return
-    wsStatus.value = 'error'
-    wsError.value = `WebSocket error connecting to ${wsUrl.value}`
-  }
-
-  sock.onclose = (ev: CloseEvent) => {
-    if (ws !== sock) return
-    stopSendLoop()
-    tracker.clearInFlight()
-    if (wsStatus.value !== 'error') {
-      wsStatus.value = 'disconnected'
-      if (ev.code !== 1000) {
-        wsError.value = `WebSocket closed (code ${ev.code}${ev.reason ? `: ${ev.reason}` : ''})`
-      }
-    }
-    ws = null
-  }
-}
-
-function disconnectWs(): void {
-  stopSendLoop()
-  if (ws) {
-    const old = ws
-    ws = null
-    old.onopen = null
-    old.onmessage = null
-    old.onerror = null
-    old.onclose = null
-    try {
-      old.close(1000, 'Client disconnected')
-    } catch {
-      // ignore
-    }
-  }
-  tracker.clearInFlight()
-  latestHands = []
-  processedImg = null
-  detectedHandsCount.value = 0
-  wsStatus.value = 'disconnected'
-}
-
-function startRenderLoop(): void {
-  if (rafId !== null) cancelAnimationFrame(rafId)
-
-  const tick = () => {
-    const video = videoRef.value
-    const canvas = canvasRef.value
-    if (video && canvas && video.readyState >= 2) {
-      const vw = video.videoWidth || 640
-      const vh = video.videoHeight || 480
-      if (canvas.width !== vw || canvas.height !== vh) {
-        canvas.width = vw
-        canvas.height = vh
-      }
-      const ctx = canvas.getContext('2d')
-      if (ctx) {
-        renderFrameToCanvas({
-          ctx,
-          width: canvas.width,
-          height: canvas.height,
-          video,
-          processedImage: config.returnProcessedFrame ? processedImg : null,
-          displayMode: displayMode.value,
-          filterMode: config.filterMode,
-          mirror: config.mirror,
-          hands: latestHands,
-          exercise: latestExercise,
-        })
-        tracker.recordVideoFrame(performance.now())
-      }
-    }
-    rafId = requestAnimationFrame(tick)
-  }
-
-  rafId = requestAnimationFrame(tick)
-}
-
-function startSendLoop(): void {
-  stopSendLoop()
-  const intervalMs = Math.max(16, Math.round(1000 / config.targetFps))
-  sendTimerId = window.setInterval(() => {
-    void captureAndSendFrame()
-  }, intervalMs)
-}
-
-function stopSendLoop(): void {
-  if (sendTimerId !== null) {
-    clearInterval(sendTimerId)
-    sendTimerId = null
-  }
-}
-
-async function captureAndSendFrame(): Promise<void> {
-  if (!cameraActive.value || !ws || ws.readyState !== WebSocket.OPEN) return
-
-  const video = videoRef.value
-  if (!video || video.readyState < 2) return
-
-  // Backpressure: prevent WebSocket bufferbloat
-  if (encodingFrame || tracker.inFlight >= config.maxInFlight) {
-    tracker.recordDroppedFrame()
-    return
-  }
-
-  if (!captureCanvas || !captureCtx) syncCaptureCanvas()
-  if (!captureCanvas || !captureCtx) return
-
-  encodingFrame = true
-  try {
-    const w = captureCanvas.width
-    const h = captureCanvas.height
-    captureCtx.drawImage(video, 0, 0, w, h)
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      captureCanvas!.toBlob(resolve, 'image/jpeg', config.jpegQuality)
-    )
-    if (!blob) return
-    if (!ws || ws.readyState !== WebSocket.OPEN) return
-
-    const jpegBytes = new Uint8Array(await blob.arrayBuffer())
-    const seq = ++frameSeq
-    const sendTs = performance.now()
-    const packet = packFramePacket({
-      seq,
-      clientSendMs: sendTs,
-      filterMode: config.filterMode,
-      returnProcessedFrame: config.returnProcessedFrame,
-      maxHands: config.maxHands,
-      width: w,
-      height: h,
-      jpegBytes,
-    })
-
-    ws.send(packet)
-    tracker.recordSentFrame(sendTs, packet.byteLength)
-  } finally {
-    encodingFrame = false
-  }
-}
-
-function resetReps(): void {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'reset_reps' }))
-  }
-  repCount.value = 0
-}
-
-function toggleFacingMode(): void {
-  config.facingMode = config.facingMode === 'user' ? 'environment' : 'user'
-  config.mirror = config.facingMode === 'user'
-  if (cameraActive.value) {
-    void startCamera()
-  }
-}
-
-function startBenchmarkRun(): void {
-  if (benchmarkRunning.value || !isStreaming.value) return
-  lastSummary.value = null
-  lastSaveStatus.value = null
-  benchmarkRunning.value = true
-  benchmarkRemainingS.value = benchmarkDurationS.value
-  const startPerf = performance.now()
-  tracker.startBenchmarkRecord(startPerf)
-
-  benchIntervalId = window.setInterval(() => {
-    benchmarkRemainingS.value = Math.max(0, benchmarkRemainingS.value - 1)
-    if (benchmarkRemainingS.value <= 0) {
-      finishBenchmarkRun()
-    }
-  }, 1000)
-}
-
-function finishBenchmarkRun(): void {
-  if (benchIntervalId !== null) {
-    clearInterval(benchIntervalId)
-    benchIntervalId = null
-  }
-  benchmarkRunning.value = false
-  const host = serverInfo.value?.hostname || window.location.host
-  const label =
-    benchmarkLabel.value.trim() ||
-    `${config.resolution}@${config.targetFps}fps-q${Math.round(config.jpegQuality * 100)}`
-  const summary = tracker.finishBenchmarkRecord(
-    performance.now(),
-    label,
-    host,
-    config
-  )
-  lastSummary.value = summary
-  if (summary) {
-    void uploadBenchmarkSummary(summary)
-  }
-}
-
-async function uploadBenchmarkSummary(summary: BenchmarkSummary): Promise<void> {
-  try {
-    const resp = await fetch('/api/benchmark-runs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(summary),
-    })
-    lastSaveStatus.value = resp.ok ? '(Saved to server)' : '(Local only)'
-  } catch {
-    lastSaveStatus.value = '(Local only)'
-  }
-}
-
-// --- Watchers for stream settings ---
-watch(
-  () => config.resolution,
-  () => {
-    syncCaptureCanvas()
-  }
-)
-
-watch(
-  () => config.targetFps,
-  () => {
-    if (wsStatus.value === 'connected') {
-      startSendLoop()
-    }
-  }
-)
-
-onMounted(() => {
-  void fetchServerInfo()
-  hudTimerId = window.setInterval(() => {
-    metrics.value = tracker.snapshot(performance.now())
-  }, 250)
-})
-
-onBeforeUnmount(() => {
-  if (hudTimerId !== null) clearInterval(hudTimerId)
-  if (benchIntervalId !== null) clearInterval(benchIntervalId)
-  disconnectWs()
-  stopCamera()
-})
+const {
+  cameraActive,
+  cameraError,
+  displayMode,
+  wsUrl,
+  wsStatus,
+  wsError,
+  serverInfo,
+  detectedHandsCount,
+  repCount,
+  config,
+  isStreaming,
+  benchmarkDurationS,
+  benchmarkRunning,
+  benchmarkRemainingS,
+  benchmarkLabel,
+  lastSummary,
+  lastSaveStatus,
+  tracker,
+  bindMediaElements,
+  startCamera,
+  stopCamera,
+  reconnectWs,
+  toggleFacingMode,
+  resetReps,
+  resetCounters,
+  startBenchmarkRun,
+} = useBenchmarkSession()
 </script>
 
 <template>
   <div class="min-h-screen bg-slate-950 text-slate-100">
-    <!-- Top Header -->
     <header class="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur">
       <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div>
@@ -527,7 +83,6 @@ onBeforeUnmount(() => {
     </header>
 
     <main class="mx-auto max-w-6xl px-4 py-4 space-y-4">
-      <!-- Error Alerts -->
       <div
         v-if="cameraError"
         class="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200"
@@ -541,102 +96,36 @@ onBeforeUnmount(() => {
         <strong>WebSocket:</strong> {{ wsError }}
       </div>
 
-      <!-- Display Mode Switcher -->
       <DisplayModeBar
         v-model:display-mode="displayMode"
         :is-streaming="isStreaming"
         :ws-status="wsStatus"
       />
 
-      <!-- Main Stage + Settings Grid -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <!-- Video / Canvas Stage -->
-        <div class="lg:col-span-7 space-y-3">
-          <div class="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-900 aspect-[4/3]">
-            <!-- Hidden source video element (playsinline required for iOS Safari) -->
-            <video
-              ref="videoRef"
-              playsinline
-              muted
-              autoplay
-              class="hidden"
-            />
-            <canvas
-              ref="canvasRef"
-              class="h-full w-full object-contain bg-slate-950"
-            />
+        <VideoStage
+          :camera-active="cameraActive"
+          :is-streaming="isStreaming"
+          :config="config"
+          :detected-hands-count="detectedHandsCount"
+          :rep-count="repCount"
+          @mount-elements="bindMediaElements"
+          @start-camera="startCamera"
+          @reset-reps="resetReps"
+          @reset-counters="resetCounters"
+        />
 
-            <!-- Idle placeholder -->
-            <div
-              v-if="!cameraActive"
-              class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/90 p-6 text-center"
-            >
-              <div class="text-sm font-semibold text-slate-200">Camera Inactive</div>
-              <p class="max-w-xs text-xs text-slate-400">
-                Click <strong>Start Camera</strong> to immediately stream frames to the AI server and benchmark latency, FPS, and bandwidth.
-              </p>
-              <button
-                type="button"
-                @click="startCamera"
-                class="rounded-lg bg-teal-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-teal-400"
-              >
-                Start Camera
-              </button>
-            </div>
-
-            <!-- Top-left live status pill -->
-            <div
-              v-if="cameraActive"
-              class="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-1.5"
-            >
-              <span class="rounded-md bg-slate-950/80 px-2 py-1 font-mono text-[11px] text-slate-200 ring-1 ring-slate-700/80">
-                {{ config.resolution }} &bull; Q{{ Math.round(config.jpegQuality * 100) }} &bull; {{ config.targetFps }}fps
-              </span>
-              <span
-                v-if="isStreaming"
-                class="rounded-md bg-teal-950/85 px-2 py-1 font-mono text-[11px] text-teal-300 ring-1 ring-teal-500/40"
-              >
-                Hands: {{ detectedHandsCount }} &bull; {{ metrics.e2eAvgMs.toFixed(0) }}ms
-              </span>
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <div>
-              Hand Open–Close Reps: <strong class="font-mono text-slate-100">{{ repCount }}</strong>
-            </div>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                @click="resetReps"
-                class="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
-              >
-                Reset Reps
-              </button>
-              <button
-                type="button"
-                @click="tracker.reset()"
-                class="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
-              >
-                Reset Counters
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Stream & Server Processing Settings (isolated from 250ms metrics ticks) -->
         <StreamSettings
           :config="config"
           v-model:benchmark-label="benchmarkLabel"
           v-model:ws-url="wsUrl"
           :camera-active="cameraActive"
-          @reconnect="connectWs"
+          @reconnect="reconnectWs"
         />
       </div>
 
-      <!-- Telemetry HUD & Benchmark Runner -->
       <TelemetryHud
-        :metrics="metrics"
+        :tracker="tracker"
         :server-info="serverInfo"
         :benchmark-running="benchmarkRunning"
         :benchmark-remaining-s="benchmarkRemainingS"

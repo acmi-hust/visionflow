@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { formatSummaryMarkdown, type MetricsTracker } from '../engine/metrics'
 import type { BenchmarkSummary, LiveMetrics, ServerInfo } from '../types'
-import { formatSummaryMarkdown } from '../lib/metrics'
 
 const props = defineProps<{
-  metrics: LiveMetrics
+  tracker: MetricsTracker
   serverInfo: ServerInfo | null
   benchmarkRunning: boolean
   benchmarkRemainingS: number
@@ -19,28 +19,42 @@ const emit = defineEmits<{
   (e: 'update:benchmarkDurationS', val: number): void
 }>()
 
+// Isolated 250ms polling lives strictly inside TelemetryHud — parent components never re-render
+const metrics = ref<LiveMetrics>(props.tracker.snapshot(performance.now()))
+let pollTimerId: number | null = null
+
+onMounted(() => {
+  pollTimerId = window.setInterval(() => {
+    metrics.value = props.tracker.snapshot(performance.now())
+  }, 250)
+})
+
+onBeforeUnmount(() => {
+  if (pollTimerId !== null) clearInterval(pollTimerId)
+})
+
 const copied = ref(false)
 
 const latencyBreakdown = computed(() => {
-  const total = Math.max(1, props.metrics.e2eAvgMs)
-  const netPct = Math.min(100, (props.metrics.networkRttAvgMs / total) * 100)
-  const decPct = Math.min(100 - netPct, (props.metrics.serverDecodeAvgMs / total) * 100)
-  const prePct = Math.min(100 - netPct - decPct, (props.metrics.serverPreprocessAvgMs / total) * 100)
+  const m = metrics.value
+  const total = Math.max(1, m.e2eAvgMs)
+  const netPct = Math.min(100, (m.networkRttAvgMs / total) * 100)
+  const decPct = Math.min(100 - netPct, (m.serverDecodeAvgMs / total) * 100)
+  const prePct = Math.min(100 - netPct - decPct, (m.serverPreprocessAvgMs / total) * 100)
   const infPct = Math.max(0, 100 - netPct - decPct - prePct)
   return { netPct, decPct, prePct, infPct }
 })
 
 async function copyMarkdown(): Promise<void> {
   if (!props.lastSummary) return
-  const md = formatSummaryMarkdown(props.lastSummary)
   try {
-    await navigator.clipboard.writeText(md)
+    await navigator.clipboard.writeText(formatSummaryMarkdown(props.lastSummary))
     copied.value = true
     setTimeout(() => {
       copied.value = false
     }, 2000)
   } catch {
-    // Fallback ignored
+    // Clipboard unavailable
   }
 }
 </script>
@@ -145,26 +159,10 @@ async function copyMarkdown(): Promise<void> {
         </span>
       </div>
       <div class="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-        <div
-          class="bg-sky-500 transition-all duration-200"
-          :style="{ width: `${latencyBreakdown.netPct}%` }"
-          title="Network RTT"
-        />
-        <div
-          class="bg-indigo-400 transition-all duration-200"
-          :style="{ width: `${latencyBreakdown.decPct}%` }"
-          title="JPEG Decode"
-        />
-        <div
-          class="bg-amber-400 transition-all duration-200"
-          :style="{ width: `${latencyBreakdown.prePct}%` }"
-          title="OpenCV Filter"
-        />
-        <div
-          class="bg-teal-400 transition-all duration-200"
-          :style="{ width: `${latencyBreakdown.infPct}%` }"
-          title="MediaPipe Inference"
-        />
+        <div class="bg-sky-500 transition-all duration-200" :style="{ width: `${latencyBreakdown.netPct}%` }" title="Network RTT" />
+        <div class="bg-indigo-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.decPct}%` }" title="JPEG Decode" />
+        <div class="bg-amber-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.prePct}%` }" title="OpenCV Filter" />
+        <div class="bg-teal-400 transition-all duration-200" :style="{ width: `${latencyBreakdown.infPct}%` }" title="MediaPipe Inference" />
       </div>
     </div>
 
@@ -193,7 +191,7 @@ async function copyMarkdown(): Promise<void> {
       <div class="rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5">
         <div class="text-slate-400">Client JS Heap</div>
         <div class="mt-0.5 font-mono text-sm font-semibold text-slate-100">
-          {{ metrics.clientHeapMb !== null ? `${metrics.clientHeapMb.toFixed(1)} MB` : 'N/A (Safari)' }}
+          {{ metrics.clientHeapMb !== null ? `${metrics.clientHeapMb.toFixed(1)} MB` : 'N/A (Safari/FF)' }}
         </div>
         <div class="font-mono text-[11px] text-slate-400">
           In-flight: {{ metrics.inFlight }}

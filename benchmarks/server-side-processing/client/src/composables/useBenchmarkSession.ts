@@ -1,0 +1,254 @@
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { CameraPipeline } from '../engine/cameraPipeline'
+import { MetricsTracker } from '../engine/metrics'
+import { fetchServerInfo, persistBenchmarkRun } from '../services/api'
+import { defaultWsUrl } from '../services/protocol'
+import { WsClient, type WsStatus } from '../services/wsClient'
+import type {
+  BenchmarkSummary,
+  DisplayMode,
+  ServerInfo,
+  StreamConfig,
+} from '../types'
+
+/**
+ * Coordinates the imperative CameraPipeline, WsClient, and MetricsTracker
+ * while exposing a minimal reactive surface to Vue components.
+ */
+export function useBenchmarkSession() {
+  const cameraActive = ref(false)
+  const cameraError = ref<string | null>(null)
+  const displayMode = ref<DisplayMode>('ai-overlay')
+  const wsUrl = ref(defaultWsUrl())
+  const wsStatus = ref<WsStatus>('disconnected')
+  const wsError = ref<string | null>(null)
+  const serverInfo = ref<ServerInfo | null>(null)
+  const detectedHandsCount = ref(0)
+  const repCount = ref(0)
+
+  const benchmarkDurationS = ref(20)
+  const benchmarkRunning = ref(false)
+  const benchmarkRemainingS = ref(0)
+  const benchmarkLabel = ref('')
+  const lastSummary = ref<BenchmarkSummary | null>(null)
+  const lastSaveStatus = ref<string | null>(null)
+
+  const config = reactive<StreamConfig>({
+    resolution: '480x360',
+    jpegQuality: 0.65,
+    targetFps: 15,
+    maxInFlight: 1,
+    filterMode: 0,
+    returnProcessedFrame: false,
+    maxHands: 1,
+    facingMode: 'user',
+    mirror: true,
+  })
+
+  // Plain non-reactive engine instances (zero Vue proxy overhead)
+  const tracker = new MetricsTracker()
+  let benchTimerId: number | null = null
+
+  const wsClient = new WsClient({
+    onStatus(status, error) {
+      wsStatus.value = status
+      wsError.value = error
+      if (status === 'connected') {
+        tracker.clearInFlight()
+      } else if (status === 'disconnected') {
+        tracker.clearInFlight()
+        pipeline.clearAiOverlay()
+        detectedHandsCount.value = 0
+      }
+    },
+    onReady(info) {
+      serverInfo.value = info
+    },
+    onResult(res, byteLength, recvPerfMs) {
+      tracker.recordServerResponse(recvPerfMs, res, byteLength)
+      pipeline.updateAiResult(res.hands, res.exercise, res.processed_jpeg_b64)
+      detectedHandsCount.value = res.hands.length
+      repCount.value = res.exercise.rep_count
+    },
+    onRepsReset() {
+      repCount.value = 0
+    },
+    onServerError(message) {
+      wsError.value = message
+    },
+  })
+
+  const pipeline = new CameraPipeline({
+    getConfig: () => config,
+    getDisplayMode: () => displayMode.value,
+    canSendFrame: () => {
+      if (!wsClient.isOpen) return false
+      if (tracker.inFlight >= config.maxInFlight) {
+        tracker.recordDroppedFrame()
+        return false
+      }
+      return true
+    },
+    onSendPacket(packet, sendPerfMs) {
+      if (wsClient.sendBinary(packet)) {
+        tracker.recordSentFrame(sendPerfMs, packet.byteLength)
+      }
+    },
+    onFrameDropped() {
+      tracker.recordDroppedFrame()
+    },
+    onVideoFrameRendered(nowPerfMs) {
+      tracker.recordVideoFrame(nowPerfMs)
+    },
+  })
+
+  const isStreaming = computed(
+    () => cameraActive.value && wsStatus.value === 'connected'
+  )
+
+  function bindMediaElements(
+    video: HTMLVideoElement | null,
+    canvas: HTMLCanvasElement | null
+  ): void {
+    pipeline.attachElements(video, canvas)
+  }
+
+  async function startCamera(): Promise<void> {
+    cameraError.value = null
+    try {
+      await pipeline.start()
+      cameraActive.value = true
+      wsClient.connect(wsUrl.value)
+    } catch (err) {
+      cameraActive.value = false
+      cameraError.value =
+        err instanceof Error ? err.message : 'Unable to access camera.'
+    }
+  }
+
+  function stopCamera(): void {
+    stopBenchmarkTimer()
+    wsClient.disconnect()
+    pipeline.stop()
+    cameraActive.value = false
+    detectedHandsCount.value = 0
+  }
+
+  function reconnectWs(): void {
+    if (!cameraActive.value) return
+    wsClient.connect(wsUrl.value)
+  }
+
+  function toggleFacingMode(): void {
+    config.facingMode = config.facingMode === 'user' ? 'environment' : 'user'
+    config.mirror = config.facingMode === 'user'
+    if (cameraActive.value) {
+      void startCamera()
+    }
+  }
+
+  function resetReps(): void {
+    wsClient.sendJson({ type: 'reset_reps' })
+    repCount.value = 0
+  }
+
+  function resetCounters(): void {
+    tracker.reset()
+  }
+
+  function startBenchmarkRun(): void {
+    if (benchmarkRunning.value || !isStreaming.value) return
+    lastSummary.value = null
+    lastSaveStatus.value = null
+    benchmarkRunning.value = true
+    benchmarkRemainingS.value = benchmarkDurationS.value
+    tracker.startBenchmarkRecord(performance.now())
+
+    benchTimerId = window.setInterval(() => {
+      benchmarkRemainingS.value = Math.max(0, benchmarkRemainingS.value - 1)
+      if (benchmarkRemainingS.value <= 0) {
+        finishBenchmarkRun()
+      }
+    }, 1000)
+  }
+
+  function stopBenchmarkTimer(): void {
+    if (benchTimerId !== null) {
+      clearInterval(benchTimerId)
+      benchTimerId = null
+    }
+    benchmarkRunning.value = false
+  }
+
+  function finishBenchmarkRun(): void {
+    stopBenchmarkTimer()
+    const host = serverInfo.value?.hostname || window.location.host
+    const label =
+      benchmarkLabel.value.trim() ||
+      `${config.resolution}@${config.targetFps}fps-q${Math.round(config.jpegQuality * 100)}`
+    const summary = tracker.finishBenchmarkRecord(
+      performance.now(),
+      label,
+      host,
+      config
+    )
+    lastSummary.value = summary
+    if (summary) {
+      void persistBenchmarkRun(summary).then((saved) => {
+        lastSaveStatus.value = saved ? '(Saved to server disk)' : '(Local only)'
+      })
+    }
+  }
+
+  watch(
+    () => config.resolution,
+    () => pipeline.syncCaptureResolution()
+  )
+
+  watch(
+    () => config.targetFps,
+    () => pipeline.restartSendLoop()
+  )
+
+  onMounted(() => {
+    void fetchServerInfo().then((info) => {
+      if (info) serverInfo.value = info
+    })
+  })
+
+  onBeforeUnmount(() => {
+    stopCamera()
+  })
+
+  return {
+    // State
+    cameraActive,
+    cameraError,
+    displayMode,
+    wsUrl,
+    wsStatus,
+    wsError,
+    serverInfo,
+    detectedHandsCount,
+    repCount,
+    config,
+    isStreaming,
+    benchmarkDurationS,
+    benchmarkRunning,
+    benchmarkRemainingS,
+    benchmarkLabel,
+    lastSummary,
+    lastSaveStatus,
+    // Non-reactive telemetry tracker (polled inside TelemetryHud only)
+    tracker,
+    // Actions
+    bindMediaElements,
+    startCamera,
+    stopCamera,
+    reconnectWs,
+    toggleFacingMode,
+    resetReps,
+    resetCounters,
+    startBenchmarkRun,
+  }
+}

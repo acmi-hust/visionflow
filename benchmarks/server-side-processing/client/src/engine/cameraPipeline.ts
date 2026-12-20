@@ -1,0 +1,254 @@
+import type {
+  DisplayMode,
+  ExerciseResult,
+  HandResult,
+  StreamConfig,
+} from '../types'
+import { packFramePacket } from '../services/protocol'
+import { renderFrameToCanvas } from './renderer'
+
+export interface PipelineOptions {
+  getConfig: () => StreamConfig
+  getDisplayMode: () => DisplayMode
+  canSendFrame: () => boolean
+  onSendPacket: (packet: ArrayBuffer, sendPerfMs: number) => void
+  onFrameDropped: () => void
+  onVideoFrameRendered: (nowPerfMs: number) => void
+}
+
+/**
+ * Imperative camera, RAF canvas renderer, and JPEG upload encoder.
+ * Kept completely outside Vue's reactive proxy for consistent FPS (ADR-001).
+ */
+export class CameraPipeline {
+  private videoEl: HTMLVideoElement | null = null
+  private canvasEl: HTMLCanvasElement | null = null
+  private stream: MediaStream | null = null
+  private rafId: number | null = null
+  private sendTimerId: number | null = null
+  private captureCanvas: HTMLCanvasElement | null = null
+  private captureCtx: CanvasRenderingContext2D | null = null
+
+  private active = false
+  private encoding = false
+  private seq = 0
+
+  private latestHands: HandResult[] = []
+  private latestExercise: ExerciseResult | null = null
+  private processedImg: HTMLImageElement | null = null
+
+  private readonly opts: PipelineOptions
+
+  constructor(options: PipelineOptions) {
+    this.opts = options
+  }
+
+  attachElements(video: HTMLVideoElement | null, canvas: HTMLCanvasElement | null): void {
+    this.videoEl = video
+    this.canvasEl = canvas
+  }
+
+  get isActive(): boolean {
+    return this.active
+  }
+
+  async start(): Promise<void> {
+    this.stop()
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error(
+        'getUserMedia() is unavailable. Use HTTPS (Tailscale Serve/Caddy) or localhost.'
+      )
+    }
+
+    const cfg = this.opts.getConfig()
+    const [w, h] = this.parseResolution(cfg.resolution)
+
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: Math.max(w, 640) },
+        height: { ideal: Math.max(h, 480) },
+        facingMode: cfg.facingMode,
+        frameRate: { ideal: 30 },
+      },
+      audio: false,
+    })
+
+    if (!this.videoEl) {
+      this.stop()
+      throw new Error('Video element is not mounted.')
+    }
+
+    this.videoEl.srcObject = this.stream
+    await this.videoEl.play()
+
+    this.active = true
+    this.syncCaptureResolution()
+    this.startRenderLoop()
+    this.startSendLoop()
+  }
+
+  stop(): void {
+    this.active = false
+    this.stopRenderLoop()
+    this.stopSendLoop()
+
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop())
+      this.stream = null
+    }
+    if (this.videoEl) {
+      this.videoEl.srcObject = null
+    }
+    this.clearAiOverlay()
+  }
+
+  clearAiOverlay(): void {
+    this.latestHands = []
+    this.latestExercise = null
+    this.processedImg = null
+  }
+
+  updateAiResult(
+    hands: HandResult[],
+    exercise: ExerciseResult,
+    processedJpegB64: string | null
+  ): void {
+    this.latestHands = hands
+    this.latestExercise = exercise
+    if (processedJpegB64) {
+      const img = new Image()
+      img.src = `data:image/jpeg;base64,${processedJpegB64}`
+      this.processedImg = img
+    } else {
+      this.processedImg = null
+    }
+  }
+
+  syncCaptureResolution(): void {
+    const [w, h] = this.parseResolution(this.opts.getConfig().resolution)
+    if (!this.captureCanvas) {
+      this.captureCanvas = document.createElement('canvas')
+      this.captureCtx = this.captureCanvas.getContext('2d', { willReadFrequently: false })
+    }
+    this.captureCanvas.width = w
+    this.captureCanvas.height = h
+  }
+
+  restartSendLoop(): void {
+    if (this.active) {
+      this.startSendLoop()
+    }
+  }
+
+  private parseResolution(res: StreamConfig['resolution']): [number, number] {
+    const [w, h] = res.split('x').map(Number)
+    return [w, h]
+  }
+
+  private startRenderLoop(): void {
+    this.stopRenderLoop()
+
+    const tick = () => {
+      if (!this.active) return
+      const video = this.videoEl
+      const canvas = this.canvasEl
+      if (video && canvas && video.readyState >= 2) {
+        const vw = video.videoWidth || 640
+        const vh = video.videoHeight || 480
+        if (canvas.width !== vw || canvas.height !== vh) {
+          canvas.width = vw
+          canvas.height = vh
+        }
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          const cfg = this.opts.getConfig()
+          renderFrameToCanvas({
+            ctx,
+            width: canvas.width,
+            height: canvas.height,
+            video,
+            processedImage: cfg.returnProcessedFrame ? this.processedImg : null,
+            displayMode: this.opts.getDisplayMode(),
+            filterMode: cfg.filterMode,
+            mirror: cfg.mirror,
+            hands: this.latestHands,
+            exercise: this.latestExercise,
+          })
+          this.opts.onVideoFrameRendered(performance.now())
+        }
+      }
+      this.rafId = requestAnimationFrame(tick)
+    }
+
+    this.rafId = requestAnimationFrame(tick)
+  }
+
+  private stopRenderLoop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = null
+    }
+  }
+
+  private startSendLoop(): void {
+    this.stopSendLoop()
+    const targetFps = this.opts.getConfig().targetFps
+    const intervalMs = Math.max(16, Math.round(1000 / targetFps))
+    this.sendTimerId = window.setInterval(() => {
+      void this.captureAndEmitFrame()
+    }, intervalMs)
+  }
+
+  private stopSendLoop(): void {
+    if (this.sendTimerId !== null) {
+      clearInterval(this.sendTimerId)
+      this.sendTimerId = null
+    }
+  }
+
+  private async captureAndEmitFrame(): Promise<void> {
+    if (!this.active || !this.videoEl || this.videoEl.readyState < 2) return
+    if (!this.opts.canSendFrame()) return
+
+    if (this.encoding) {
+      this.opts.onFrameDropped()
+      return
+    }
+
+    if (!this.captureCanvas || !this.captureCtx) {
+      this.syncCaptureResolution()
+    }
+    if (!this.captureCanvas || !this.captureCtx) return
+
+    const cfg = this.opts.getConfig()
+    this.encoding = true
+    try {
+      const w = this.captureCanvas.width
+      const h = this.captureCanvas.height
+      this.captureCtx.drawImage(this.videoEl, 0, 0, w, h)
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        this.captureCanvas!.toBlob(resolve, 'image/jpeg', cfg.jpegQuality)
+      )
+      if (!blob || !this.active || !this.opts.canSendFrame()) return
+
+      const jpegBytes = new Uint8Array(await blob.arrayBuffer())
+      const sendPerfMs = performance.now()
+      const packet = packFramePacket({
+        seq: ++this.seq,
+        clientSendMs: sendPerfMs,
+        filterMode: cfg.filterMode,
+        returnProcessedFrame: cfg.returnProcessedFrame,
+        maxHands: cfg.maxHands,
+        width: w,
+        height: h,
+        jpegBytes,
+      })
+
+      this.opts.onSendPacket(packet, sendPerfMs)
+    } finally {
+      this.encoding = false
+    }
+  }
+}
