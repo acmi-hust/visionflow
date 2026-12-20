@@ -23,6 +23,8 @@ import numpy as np
 import websockets
 
 HEADER_STRUCT = struct.Struct("<IdIHHI")
+RESP_MAGIC = 0x31524656
+RESP_HEADER_STRUCT = struct.Struct("<IId5f4fHBBHfBBI")
 
 
 def build_test_jpeg(
@@ -97,7 +99,21 @@ async def run_single_client(
                 except websockets.ConnectionClosed:
                     break
                 now_ms = time.perf_counter() * 1000.0
-                if isinstance(raw, str):
+                if isinstance(raw, (bytes, bytearray)) and len(raw) >= RESP_HEADER_STRUCT.size:
+                    down_bytes += len(raw)
+                    vals = RESP_HEADER_STRUCT.unpack_from(raw, 0)
+                    if vals[0] == RESP_MAGIC:
+                        received += 1
+                        in_flight = max(0, in_flight - 1)
+                        e2e_ms.append(now_ms - vals[2])
+                        infer_ms.append(vals[5])
+                        server_total_ms.append(vals[7])
+                        server_cpu.append(vals[8])
+                        server_proc_cpu.append(vals[9])
+                        server_ram.append(vals[11])
+                        if vals[17] > 0:
+                            hands_detected_frames += 1
+                elif isinstance(raw, str):
                     down_bytes += len(raw.encode("utf-8"))
                     msg = json.loads(raw)
                     if msg.get("type") == "result":

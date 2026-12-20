@@ -1,8 +1,108 @@
-import type { FilterMode } from '../types'
+import type { ExerciseResult, FilterMode, HandResult, ServerFrameResponse } from '../types'
 
 export const HEADER_SIZE = 24
 export const FLAG_RETURN_PROCESSED = 1 << 3
 export const FLAG_MAX_HANDS_2 = 1 << 4
+
+const RESP_MAGIC = 0x31524656 // 'VFR1' little-endian
+const RESP_HEADER_SIZE = 68
+const RESP_HAND_SIZE = 257
+
+const CODE_TO_HAND_STATE: readonly ExerciseResult['hand_state'][] = [
+  'NO_HAND',
+  'OPEN',
+  'CLOSED',
+  'PARTIAL',
+]
+const CODE_TO_HANDEDNESS = ['Unknown', 'Left', 'Right'] as const
+const CODE_TO_MIME = [null, 'image/jpeg', 'image/webp'] as const
+
+export function unpackBinaryResult(buffer: ArrayBuffer): ServerFrameResponse | null {
+  if (buffer.byteLength < RESP_HEADER_SIZE) return null
+  const view = new DataView(buffer)
+  if (view.getUint32(0, true) !== RESP_MAGIC) return null
+
+  const seq = view.getUint32(4, true)
+  const client_send_ms = view.getFloat64(8, true)
+
+  const decode = view.getFloat32(16, true)
+  const preprocess = view.getFloat32(20, true)
+  const inference = view.getFloat32(24, true)
+  const encode = view.getFloat32(28, true)
+  const total = view.getFloat32(32, true)
+
+  const cpu_percent = view.getFloat32(36, true)
+  const process_cpu_percent = view.getFloat32(40, true)
+  const process_cpu_normalized_percent = view.getFloat32(44, true)
+  const ram_mb = view.getFloat32(48, true)
+  const active_clients = view.getUint16(52, true)
+
+  const handStateCode = view.getUint8(54)
+  const tracking_valid = view.getUint8(55) === 1
+  const rep_count = view.getUint16(56, true)
+  const openness = view.getFloat32(58, true)
+
+  const numHands = view.getUint8(62)
+  const frameMimeCode = view.getUint8(63)
+  const frameByteLen = view.getUint32(64, true)
+
+  let offset = RESP_HEADER_SIZE
+  const hands: HandResult[] = []
+  for (let h = 0; h < numHands; h++) {
+    if (offset + RESP_HAND_SIZE > buffer.byteLength) break
+    const handedCode = view.getUint8(offset)
+    const score = view.getFloat32(offset + 1, true)
+    let lmOff = offset + 5
+    const landmarks: [number, number, number][] = new Array(21)
+    for (let i = 0; i < 21; i++) {
+      landmarks[i] = [
+        view.getFloat32(lmOff, true),
+        view.getFloat32(lmOff + 4, true),
+        view.getFloat32(lmOff + 8, true),
+      ]
+      lmOff += 12
+    }
+    hands.push({
+      handedness: CODE_TO_HANDEDNESS[handedCode] ?? 'Unknown',
+      score,
+      landmarks,
+    })
+    offset += RESP_HAND_SIZE
+  }
+
+  let processed_frame_bytes: Uint8Array | null = null
+  const processed_frame_mime = CODE_TO_MIME[frameMimeCode] ?? null
+  if (frameByteLen > 0 && offset + frameByteLen <= buffer.byteLength) {
+    processed_frame_bytes = new Uint8Array(buffer, offset, frameByteLen)
+  }
+
+  return {
+    type: 'result',
+    seq,
+    client_send_ms,
+    hands,
+    exercise: {
+      hand_state: CODE_TO_HAND_STATE[handStateCode] ?? 'NO_HAND',
+      openness,
+      rep_count,
+      tracking_valid,
+    },
+    timings_ms: { decode, preprocess, inference, encode, total },
+    server: {
+      cpu_percent,
+      process_cpu_percent,
+      process_cpu_normalized_percent,
+      ram_mb,
+      system_ram_used_mb: 0,
+      system_ram_total_mb: 0,
+      system_ram_percent: 0,
+      active_clients,
+      total_frames: 0,
+    },
+    processed_frame_bytes,
+    processed_frame_mime,
+  }
+}
 
 export function packFramePacket(params: {
   seq: number

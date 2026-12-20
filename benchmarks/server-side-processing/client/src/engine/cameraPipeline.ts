@@ -52,7 +52,8 @@ export class CameraPipeline {
 
   private latestHands: HandResult[] = []
   private latestExercise: ExerciseResult | null = null
-  private processedImg: HTMLImageElement | null = null
+  private processedBitmap: ImageBitmap | null = null
+  private bitmapDecodeGen = 0
 
   private readonly opts: PipelineOptions
 
@@ -123,23 +124,49 @@ export class CameraPipeline {
   clearAiOverlay(): void {
     this.latestHands = []
     this.latestExercise = null
-    this.processedImg = null
+    this.bitmapDecodeGen += 1
+    if (this.processedBitmap) {
+      this.processedBitmap.close()
+      this.processedBitmap = null
+    }
   }
 
   updateAiResult(
     hands: HandResult[],
     exercise: ExerciseResult,
-    processedJpegB64: string | null
+    processedFrameBytes: Uint8Array | null,
+    processedFrameMime: string | null
   ): void {
     this.latestHands = hands
     this.latestExercise = exercise
-    if (processedJpegB64) {
-      const img = new Image()
-      img.src = `data:image/jpeg;base64,${processedJpegB64}`
-      this.processedImg = img
-    } else {
-      this.processedImg = null
+
+    if (!processedFrameBytes || !processedFrameMime) {
+      if (this.processedBitmap) {
+        this.bitmapDecodeGen += 1
+        this.processedBitmap.close()
+        this.processedBitmap = null
+      }
+      return
     }
+
+    // Off-main-thread GPU bitmap decode (zero Base64 / zero data-URI stall)
+    const gen = ++this.bitmapDecodeGen
+    const copy = new Uint8Array(processedFrameBytes.byteLength)
+    copy.set(processedFrameBytes)
+    const blob = new Blob([copy], { type: processedFrameMime })
+    void createImageBitmap(blob)
+      .then((bmp) => {
+        if (gen !== this.bitmapDecodeGen || !this.active) {
+          bmp.close()
+          return
+        }
+        const prev = this.processedBitmap
+        this.processedBitmap = bmp
+        if (prev) prev.close()
+      })
+      .catch(() => {
+        // Ignore transient decode failure
+      })
   }
 
   syncCaptureResolution(): void {
@@ -182,8 +209,13 @@ export class CameraPipeline {
       const video = this.videoEl
       const canvas = this.canvasEl
       if (video && canvas && video.readyState >= 2) {
-        const vw = video.videoWidth || 640
-        const vh = video.videoHeight || 480
+        // Cap display canvas longest edge to 640px (prevents 1080p 60fps main-thread blits on iPhone)
+        const rawW = video.videoWidth || 640
+        const rawH = video.videoHeight || 480
+        const maxEdge = 640
+        const scale = Math.min(1, maxEdge / Math.max(rawW, rawH))
+        const vw = Math.max(1, Math.round(rawW * scale))
+        const vh = Math.max(1, Math.round(rawH * scale))
         if (canvas.width !== vw || canvas.height !== vh) {
           canvas.width = vw
           canvas.height = vh
@@ -196,7 +228,7 @@ export class CameraPipeline {
             width: canvas.width,
             height: canvas.height,
             video,
-            processedImage: cfg.returnProcessedFrame ? this.processedImg : null,
+            processedBitmap: cfg.returnProcessedFrame ? this.processedBitmap : null,
             displayMode: this.opts.getDisplayMode(),
             filterMode: cfg.filterMode,
             mirror: cfg.mirror,

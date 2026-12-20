@@ -1,4 +1,5 @@
 import type { ServerFrameResponse, ServerInfo } from '../types'
+import { unpackBinaryResult } from './protocol'
 
 export type WsStatus = 'disconnected' | 'connecting' | 'connected' | 'error'
 
@@ -9,8 +10,6 @@ export interface WsClientCallbacks {
   onRepsReset: () => void
   onServerError: (message: string) => void
 }
-
-const textEncoder = new TextEncoder()
 
 /**
  * Owns a single WebSocket lifecycle with generation tokens so stale sockets
@@ -51,22 +50,31 @@ export class WsClient {
     }
 
     sock.onmessage = (event: MessageEvent) => {
-      if (gen !== this.generation || typeof event.data !== 'string') return
+      if (gen !== this.generation) return
       const recvPerfMs = performance.now()
-      const byteLen = textEncoder.encode(event.data).byteLength
+
+      // High-frequency AI results arrive as compact binary VFR1 packets (v3)
+      if (event.data instanceof ArrayBuffer) {
+        const res = unpackBinaryResult(event.data)
+        if (res) {
+          this.cb.onResult(res, event.data.byteLength, recvPerfMs)
+        }
+        return
+      }
+
+      // Control messages (ready / reps_reset / error) remain lightweight JSON text
+      if (typeof event.data !== 'string') return
       try {
         const msg = JSON.parse(event.data)
         if (msg.type === 'ready' && msg.server_info) {
           this.cb.onReady(msg.server_info as ServerInfo)
-        } else if (msg.type === 'result') {
-          this.cb.onResult(msg as ServerFrameResponse, byteLen, recvPerfMs)
         } else if (msg.type === 'reps_reset') {
           this.cb.onRepsReset()
         } else if (msg.type === 'error' && typeof msg.message === 'string') {
           this.cb.onServerError(msg.message)
         }
       } catch {
-        // Ignore malformed messages
+        // Ignore malformed control messages
       }
     }
 

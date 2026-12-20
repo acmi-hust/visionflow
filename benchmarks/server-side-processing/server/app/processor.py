@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import math
 import pathlib
 import struct
@@ -17,7 +16,7 @@ import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
-# Binary frame header: little-endian 24 bytes
+# Client -> Server binary frame header: little-endian 24 bytes
 #   seq: uint32 (4B)
 #   client_send_ms: float64 (8B)
 #   flags: uint32 (4B)
@@ -26,6 +25,23 @@ from mediapipe.tasks.python import vision
 #   reserved: uint32 (4B)
 HEADER_STRUCT = struct.Struct("<IdIHHI")
 HEADER_SIZE = HEADER_STRUCT.size
+
+# Server -> Client binary response header ("VFR1"): little-endian 68 bytes
+RESP_MAGIC = 0x31524656  # 'VFR1'
+RESP_HEADER_STRUCT = struct.Struct("<IId5f4fHBBHfBBI")
+RESP_HAND_STRUCT = struct.Struct("<Bf63f")
+
+HAND_STATE_TO_CODE = {
+    "NO_HAND": 0,
+    "OPEN": 1,
+    "CLOSED": 2,
+    "PARTIAL": 3,
+}
+HANDEDNESS_TO_CODE = {
+    "Unknown": 0,
+    "Left": 1,
+    "Right": 2,
+}
 
 FILTER_NONE = 0
 FILTER_GRAYSCALE = 1
@@ -258,14 +274,14 @@ class HandSessionProcessor:
 
         t_infer = time.perf_counter()
 
-        # 4. Optional return of server-processed JPEG frame (for full server-filter bandwidth test)
-        processed_jpeg_b64: str | None = None
+        # 4. Optional return of raw binary JPEG frame (zero Base64 bloat in v3!)
+        processed_frame_bytes: bytes = b""
         if header.return_processed:
             ok, enc = cv2.imencode(
-                ".jpg", processed_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 65]
+                ".jpg", processed_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 60]
             )
             if ok:
-                processed_jpeg_b64 = base64.b64encode(enc.tobytes()).decode("ascii")
+                processed_frame_bytes = enc.tobytes()
         t_end = time.perf_counter()
 
         decode_ms = (t_decode - t0) * 1000.0
@@ -289,5 +305,52 @@ class HandSessionProcessor:
                 "encode": round(encode_ms, 2),
                 "total": round(total_ms, 2),
             },
-            "processed_jpeg_b64": processed_jpeg_b64,
+            "processed_frame_bytes": processed_frame_bytes,
         }
+
+
+def pack_binary_result(result: dict[str, Any], server_snap: dict[str, Any]) -> bytes:
+    """Serialize AI result + server telemetry + optional raw JPEG into compact VFR1 binary."""
+    timings = result["timings_ms"]
+    exercise = result["exercise"]
+    hands = result["hands"]
+    frame_bytes: bytes = result.get("processed_frame_bytes") or b""
+
+    num_hands = min(len(hands), 255)
+    frame_mime_code = 1 if frame_bytes else 0  # 1 = image/jpeg
+
+    header = RESP_HEADER_STRUCT.pack(
+        RESP_MAGIC,
+        int(result["seq"]),
+        float(result["client_send_ms"]),
+        float(timings["decode"]),
+        float(timings["preprocess"]),
+        float(timings["inference"]),
+        float(timings["encode"]),
+        float(timings["total"]),
+        float(server_snap["cpu_percent"]),
+        float(server_snap["process_cpu_percent"]),
+        float(server_snap["process_cpu_normalized_percent"]),
+        float(server_snap["ram_mb"]),
+        int(server_snap["active_clients"]),
+        HAND_STATE_TO_CODE.get(exercise["hand_state"], 0),
+        1 if exercise["tracking_valid"] else 0,
+        int(exercise["rep_count"]),
+        float(exercise["openness"]),
+        num_hands,
+        frame_mime_code,
+        len(frame_bytes),
+    )
+
+    parts = [header]
+    for h in hands[:num_hands]:
+        handed_code = HANDEDNESS_TO_CODE.get(h["handedness"], 0)
+        flat_lms: list[float] = []
+        for lm in h["landmarks"]:
+            flat_lms.extend((float(lm[0]), float(lm[1]), float(lm[2])))
+        parts.append(RESP_HAND_STRUCT.pack(handed_code, float(h["score"]), *flat_lms))
+
+    if frame_bytes:
+        parts.append(frame_bytes)
+
+    return b"".join(parts)

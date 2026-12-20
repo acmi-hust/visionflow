@@ -70,7 +70,12 @@ export function useBenchmarkSession() {
     },
     onResult(res, byteLength, recvPerfMs) {
       tracker.recordServerResponse(recvPerfMs, res, byteLength)
-      pipeline.updateAiResult(res.hands, res.exercise, res.processed_jpeg_b64)
+      pipeline.updateAiResult(
+        res.hands,
+        res.exercise,
+        res.processed_frame_bytes,
+        res.processed_frame_mime
+      )
       detectedHandsCount.value = res.hands.length
       repCount.value = res.exercise.rep_count
       // ACK-driven pacing: immediately wake pipeline for the next frame

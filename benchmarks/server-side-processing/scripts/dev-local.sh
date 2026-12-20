@@ -20,4 +20,4 @@ uv pip install --python .venv/bin/python -e .
 .venv/bin/python download_model.py
 
 echo "==> [3/3] Starting server on http://127.0.0.1:${PORT} ..."
-exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
+exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --ws-per-message-deflate false

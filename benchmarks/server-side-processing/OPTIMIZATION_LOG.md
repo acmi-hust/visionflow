@@ -1,118 +1,143 @@
-# Server-side Processing — Iterative Latency Optimization Log
+# Nhật ký tối ưu độ trễ — Xử lý AI phía Server (Server-side Processing)
 
-**Course:** IT4409 — Công nghệ Web và dịch vụ trực tuyến (Đề tài 14: VisionFlow)  
+**Học phần:** IT4409 — Công nghệ Web và dịch vụ trực tuyến (Đề tài 14: VisionFlow)  
 **Issue:** [acmi-hust/web-dev-tech#4](https://github.com/acmi-hust/web-dev-tech/issues/4)  
-**Branch:** `benchmark/server-side-processing`
+**Nhánh phát triển:** `benchmark/server-side-processing`
 
-This log documents our hypothesis-driven optimization process for the **Server-side AI Processing** benchmark prototype. Each iteration isolates **one** bottleneck identified from telemetry, implements a focused change, deploys to `hiep-macbook16` over Tailscale HTTPS, and compares before/after metrics on disk (`server/data/benchmark-runs.jsonl`).
+Tài liệu này ghi nhận đầy đủ quá trình đo đạc, chẩn đoán nút thắt cổ chai và tối ưu hóa tuần tự cho phương án **Server-side Processing**. Mỗi vòng lặp chỉ xử lý **một** nhóm nút thắt cụ thể, triển khai lên server từ xa (`hiep-macbook16`) qua Tailscale HTTPS và đối chiếu số liệu thực tế được lưu bền vững trong `server/data/benchmark-runs.jsonl`.
 
-## Test Environment
+## Môi trường kiểm thử
 
-| Component | Specification |
+| Thành phần | Cấu hình thực tế |
 | :--- | :--- |
-| **Remote AI Server (`hiep-macbook16`)** | Intel Core i9-9880H (8C / 16T @ 2.30 GHz), 15.5 GB RAM, Arch Linux (`x86_64`), Python 3.12.12, MediaPipe 1.5.0 (CPU TFLite XNNPACK float16), OpenCV 5.1, FastAPI + Uvicorn |
-| **TLS / Network Path** | Tailscale WireGuard (`100.65.227.87`, ICMP ping avg `8.7 ms`) + Tailscale Serve HTTPS (`:8443` → `127.0.0.1:8765`) |
-| **Desktop Client (`hiep-macbook14`)** | Apple M3 Pro (11 cores), 36 GB RAM, macOS, Firefox 162 (`1467×946`) |
-| **Mobile Client (`iphone-15-pro-max`)** | iPhone (iOS 18.7, WebKit / Firefox iOS 162, `860×1462`), Tailscale VPN |
+| **Server AI từ xa (`hiep-macbook16`)** | Intel Core i9-9880H (8 nhân / 16 luồng @ 2.30 GHz), 15.5 GB RAM, Arch Linux (`x86_64`), Python 3.12.12, MediaPipe 1.5.0 (CPU TFLite XNNPACK float16), OpenCV 5.1, FastAPI + Uvicorn |
+| **Đường truyền mạng & TLS** | Tailscale WireGuard trực tiếp (`100.65.227.87`) + Tailscale Serve HTTPS (`:8443` → `127.0.0.1:8765`). ICMP ping từ Desktop: ~`8.7 ms`; Tailscale ping từ iPhone (IPv6 direct): ~`24 ms` |
+| **Thiết bị Desktop (`hiep-macbook14`)** | Apple M3 Pro (11 nhân), 36 GB RAM, macOS, Firefox 162 (`1467×946`) |
+| **Thiết bị Mobile (`iphone-15-pro-max`)** | iPhone (iOS 18.7, WebKit / Firefox iOS 162, `860×1462`), kết nối qua Tailscale VPN |
 
-## Two Server-side Processing Modes Evaluated
+## Hai kịch bản xử lý phía Server được đánh giá
 
-Because Server-side Processing tests offloading compute from weak edge devices, we benchmark **two** server return modes across iterations:
-1. **Mode A — Server AI Only (Landmarks Return):** Server decodes frame + runs OpenCV/MediaPipe and returns only 21 hand landmarks + exercise state. Client does only lightweight `<canvas>` line drawing.
-2. **Mode B — Full Server Processing (Filtered Frame + Landmarks Return):** Server runs OpenCV filter + MediaPipe and returns the **filtered frame** plus landmarks, representing a maximally thin client where even image filtering is offloaded to the server.
+Vì mục tiêu của phương án Server-side là giải phóng tải cho thiết bị đầu cuối cấu hình yếu, chúng tôi đánh giá **cả 2 chế độ phản hồi**:
+1. **Mode A — Chỉ xử lý AI trên Server (trả về Landmarks):** Server giải mã ảnh + chạy MediaPipe rồi trả về 21 tọa độ landmarks + trạng thái bài tập. Client chỉ vẽ 21 đoạn thẳng trên `<canvas>` (rất nhẹ).
+2. **Mode B — Xử lý toàn diện trên Server (trả về cả Ảnh đã lọc OpenCV + Landmarks):** Server chạy cả bộ lọc ảnh (CLAHE/Grayscale/Canny) lẫn MediaPipe rồi gửi trả ảnh đã xử lý về client (mô hình thin-client tối đa).
 
 ---
 
-## Iteration `v0` — Initial Baseline
+## Tổng quan lộ trình tối ưu tuần tự
 
-- **Commits:** `cf51afe` → `0681e11`
-- **Design:**
-  - Client captures frames on a fixed `setInterval(1000 / targetFps)` timer (`67 ms` @ 15 FPS), encodes JPEG via `canvas.toBlob`, sends 24-byte binary header + JPEG over WebSocket with `maxInFlight = 1` drop-when-busy backpressure.
-  - Server decodes JPEG (`cv2.imdecode`), applies optional OpenCV filter, runs MediaPipe `HandLandmarker` (`VIDEO` mode) in a thread pool, and responds with a JSON text frame (and base64-encoded JPEG inside JSON when `returnProcessedFrame = true`).
+| Phiên bản | Nội dung tối ưu | Nút thắt mục tiêu | Trạng thái |
+| :--- | :--- | :--- | :--- |
+| **`v0-baseline`** | Prototype ban đầu: `setInterval` cố định, JPEG `480×360` Q65, phản hồi JSON (+ Base64 cho Mode B) | Đo đường cơ sở (baseline) và giới hạn mở rộng đa kết nối | Hoàn thành |
+| **`v1-ack-pacing`** | Điều tiết gửi frame thích ứng theo ACK (ACK-driven pacing) + tách kiến trúc client theo lớp | Triệt tiêu khoảng nghỉ lượng tử hóa khi E2E > 67 ms (`dropped_frames = 82–111`) | Hoàn thành |
+| **`v2-payload-tuning`** | Độ phân giải khớp đầu vào MediaPipe (`256×192`, `320×240`) + WebP (fallback JPEG an toàn cho iOS) + đo thời gian nén client | Gói JPEG `16–28 KB/frame` gây tải đường truyền Wi-Fi/Mobile cao | Hoàn thành |
+| **`v3-binary-response`** | Tắt `permessage-deflate` zlib + giao thức phản hồi nhị phân `VFR1` (`325 B`/frame Mode A, raw binary JPEG + `createImageBitmap` cho Mode B) + giới hạn canvas hiển thị `640 px` | Nén zlib thừa trên ảnh JPEG, phình +33% Base64 ở Mode B, blit 1080p 60 FPS trên iPhone | Hoàn thành |
+| **`v4` (Đề xuất tiếp theo)** | Làm mượt nội suy 60 FPS phía client (One-Euro filter) hoặc chuyển WebRTC (UDP + H.264/VP8 + DataChannel) | Chặn đầu hàng TCP (head-of-line blocking) trên Wi-Fi và giảm 5–10× uplink | Đề xuất kiến trúc |
 
-### `v0` Measured Results — Interactive Browser Runs (`hiep-macbook14` Firefox → `hiep-macbook16` Tailscale HTTPS)
+---
 
-| Run # | Mode / Config (`480×360` Q65, target `15 FPS`, `20s`) | Video FPS | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Up / Down (KB/s) | Frame KB | Dropped Ticks | Server Proc CPU / RAM |
+## Vòng `v0-baseline` — Đường cơ sở ban đầu
+
+- **Cơ chế:** Client dùng `setInterval(67ms)` cố định (15 FPS) kèm backpressure `maxInFlight = 1`, gửi gói nhị phân `24B header + JPEG` lên server; server trả JSON text (và nhúng JPEG Base64 nếu bật Mode B).
+
+### Kết quả đo trình duyệt Desktop (`hiep-macbook14` → `hiep-macbook16`, `480×360` Q65, mục tiêu `15 FPS`, `20s`)
+
+| Lần đo | Kịch bản | Video FPS | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Up / Down (KB/s) | Kích thước ảnh | Tick bị bỏ qua | Server Proc CPU / RAM |
 | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| #1 | Mode A: 1 hand, `inFlight=1` | 60.0 | **10.7** | 55.9 / 31 / 129 | 44.9 / 10.4 | 172.5 / 11.5 | 16.0 | 82 / 298 | 15.1% / 180.8 MB |
-| #2 | Mode A: 1 hand, `inFlight=1` | 60.0 | **9.3** | 69.1 / 35 / 147 | 58.2 / 10.3 | 145.0 / 10.0 | 15.5 | 111 / 298 | 14.7% / 181.7 MB |
-| #5 | Mode A: 2 hands, `inFlight=1` | 60.0 | **9.3** | 71.5 / 44 / 115 | 48.1 / 22.7 | 175.7 / 14.7 | 18.8 | 111 / 298 | 30.8% / 188.0 MB |
-| #3 | Mode A: 2 hands, `inFlight=2` (2 clients) | 60.0 | **3.7** | 456.7 / 67 / 1886 | 436.7 / 19.4 | 58.7 / 5.7 | 15.6 | 223 / 298 | 20.9% / 243.6 MB |
-| #4 | Mode B: 1 hand, `inFlight=1`, **Return base64 JPEG** | 60.0 | **4.9** | 175.9 / 94 / 638 | 164.2 / 10.6 | 85.1 / **118.5** | 17.4 | 200 / 298 | 9.5% / 254.6 MB |
+| #1 | Mode A: 1 tay, `inFlight=1` | 60.0 | **10.7** | 55.9 / 31 / 129 | 44.9 / 10.4 | 172.5 / 11.5 | 16.0 KB | 82 / 298 | 15.1% / 180.8 MB |
+| #2 | Mode A: 1 tay, `inFlight=1` | 60.0 | **9.3** | 69.1 / 35 / 147 | 58.2 / 10.3 | 145.0 / 10.0 | 15.5 KB | 111 / 298 | 14.7% / 181.7 MB |
+| #5 | Mode A: 2 tay, `inFlight=1` | 60.0 | **9.3** | 71.5 / 44 / 115 | 48.1 / 22.7 | 175.7 / 14.7 | 18.8 KB | 111 / 298 | 30.8% / 188.0 MB |
+| #3 | Mode A: 2 tay, `inFlight=2` (2 client) | 60.0 | **3.7** | 456.7 / 67 / 1886 | 436.7 / 19.4 | 58.7 / 5.7 | 15.6 KB | 223 / 298 | 20.9% / 243.6 MB |
+| #4 | Mode B: 1 tay, **Trả JPEG Base64** | 60.0 | **4.9** | 175.9 / 94 / 638 | 164.2 / 10.6 | 85.1 / **118.5** | 17.4 KB | 200 / 298 | 9.5% / 254.6 MB |
 
-### `v0` Automated Concurrency Scaling (`load_test.py`, `480×360` Q65, `15 FPS`, 1 hand)
+### Đo khả năng mở rộng đa kết nối đồng thời (`load_test.py`, `480×360` Q65, `15 FPS`, 1 tay, ảnh bàn tay thật)
 
-| Clients | AI FPS / Client | Aggregate AI FPS | E2E avg / p95 (ms) | Server Infer (ms) | Server Sys CPU | Server Proc CPU | Server RAM (MB) | Up / Down (KB/s) |
+| Số client | AI FPS / client | Tổng AI FPS | E2E avg / p95 (ms) | Server MediaPipe (ms) | Server Sys CPU | Server Proc CPU | Server RAM (MB) | Up / Down mỗi client (KB/s) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 13.0 | 13.0 | 41.9 / 70.0 | 10.3 | 4.0% | 16.3% | 204.8 | 169.4 / 14.0 |
 | 4 | 13.8 | 55.3 | 40.9 / 67.2 | 14.4 | 16.5% | 89.2% | 373.2 | 180.8 / 14.9 |
 | 8 | 13.8 | 110.7 | 45.0 / 72.1 | 16.2 | 18.1% | 195.1% | 580.4 | 180.7 / 15.0 |
-| 16 | 12.4 | 198.7 | 53.6 / 85.3 | 23.2 | 36.3% | 492.3% | 1,043.0 | 162.2 / 13.5 |
-| 24 | **8.8** *(saturated)* | 211.6 | 79.3 / 139.2 | 33.6 | 55.5% | 760.5% | 1,365.8 | 115.4 / 9.6 |
+| **16** | **12.4** | **198.7** | **53.6 / 85.3** | **23.2** | **36.3%** | **492.3%** | **1,043.0** | **162.2 / 13.5** |
+| **24** *(bão hòa)* | **8.8** | 211.6 | 79.3 / 139.2 | 33.6 | 55.5% | 760.5% | 1,365.8 | 115.4 / 9.6 |
 | 32 | 7.6 | 242.5 | 95.8 / 150.5 | 42.9 | 70.9% | 972.7% | 1,722.8 | 99.0 / 8.2 |
 
-### `v0` Bottlenecks Diagnosed from Data
-1. **Fixed-interval quantization waste (`dropped_frames = 82–111` out of `298` ticks):** With `setInterval(67ms)` and `inFlight = 1`, any frame whose E2E latency exceeds `67 ms` (even `70 ms`) forces the client to skip the tick and sit idle for another `67 ms` (`134 ms` gap → ~9–10 FPS instead of ~13–14 FPS).
-2. **Oversized upload frames (`480×360` = `16–19 KB/frame`):** MediaPipe Hand Landmarker internally downscales to `192×192` / `224×224`, so sending `480×360` JPEG pushes 3–4× excess pixels over TCP/Wi-Fi, amplifying tail latency (`p95 = 115–147 ms`).
-3. **JSON + Base64 overhead on server responses (especially Mode B):** Returning filtered video as Base64 inside JSON inflates payload size by **+33%**, adds CPU JSON serialization/parsing and main-thread `data:` URI image decoding, and caused Mode B E2E to jump **3.1×** (`55.9 ms → 175.9 ms`, `4.9 FPS`).
-4. **Main-thread JPEG encoding & visual stepping:** `canvas.toBlob()` competes with the 60 FPS main thread, and 10–15 FPS landmark updates step visibly without client-side smoothing/interpolation.
+> **Nhận định giới hạn mở rộng:** Trên máy chủ Intel Core i9-9880H (8C/16T, CPU-only), ngưỡng duy trì `>= 10 AI FPS/client` nằm ở khoảng **16–20 kết nối đồng thời** (~56 MB RAM và ~25–30% của 1 nhân CPU mỗi kết nối). Quy đổi sang VPS phổ thông 2–4 vCPU, phương án Server-side chỉ gánh được khoảng **3–5 bệnh nhân đồng thời**.
+
+### Các nút thắt chẩn đoán từ `v0`
+1. **Lãng phí do chu kỳ gửi cố định (`setInterval`):** Khi E2E vượt `67 ms` dù chỉ vài ms, tick tiếp theo bị bỏ qua và client phải chờ thêm trọn `67 ms` (`82–111` tick bị drop/20s).
+2. **Ảnh gửi lên dư độ phân giải:** MediaPipe nội bộ resize về `192×192` / `224×224`, trong khi `480×360` chiếm `16–28 KB/frame`.
+3. **Phản hồi JSON + Base64 quá cồng kềnh:** Mode B bị đội dung lượng `+33%` do Base64 và nghẽn main-thread khi giải mã `data:` URI, đẩy E2E tăng gấp **3.1×** (`55.9 → 175.9 ms`).
 
 ---
 
-## Optimization Backlog (Sequential Plan)
+## Vòng `v1-ack-pacing` — Điều tiết gửi frame thích ứng theo ACK
 
-| Iteration | Focus | Target Bottleneck | Status |
-| :--- | :--- | :--- | :--- |
-| **`v1-ack-pacing`** | ACK-driven adaptive frame pacing (replace fixed `setInterval` drop-quantization) | Idle wait gap after >67 ms frames; low AI FPS despite ~55–70 ms avg E2E | Completed (`b1b9569`) |
-| **`v2-payload-tuning`** | MediaPipe-matched resolutions (`256×192`, `320×240`) + WebP encoding option + capture-encode timing telemetry | Oversized 16–28 KB JPEGs causing Wi-Fi/TCP tail spikes (`p95`) | Completed (`b09323f`) |
-| **`v3-binary-response`** | Disable `permessage-deflate` zlib + Binary Server→Client WebSocket protocol (packed `Float32` landmarks + raw binary JPEG + `createImageBitmap`) + cap preview canvas to `640×480` | Wasted zlib double-compression on JPEG, Mode B +33% Base64 bloat, mobile 1080p canvas contention | Next |
-| **`v4-visual-smoothing`** | Client-side 60 FPS landmark interpolation / One-Euro smoothing between server updates | Perceived motion jitter at 10–15 AI FPS | Planned |
-| **`v5-webrtc-analysis`** | WebRTC (UDP + H.264/VP8 + unordered DataChannel) vs WebSocket comparison / architectural recommendation | TCP head-of-line blocking (`p95` Wi-Fi spikes) & 5–10× uplink reduction | Planned |
+- **Giả thuyết:** Thay `setInterval` cứng bằng cơ chế gửi ngay frame kế tiếp khi nhận phản hồi (ACK) từ server (giới hạn tốc độ tối đa theo `1000 / targetFps`) sẽ xóa bỏ khoảng nghỉ thừa và tăng AI FPS thực tế mà không gây tồn đọng hàng đợi.
+- **Thay đổi:**
+  - Tách cấu trúc frontend theo kiến trúc sạch (`services/`, `engine/`, `composables/`, `components/`), cô lập timer telemetry 250 ms trong `TelemetryHud.vue`.
+  - Bổ sung cơ chế `notifyReadyToSend()` + tùy chọn chuyển đổi trực tiếp giữa `ACK-Driven Adaptive (v1)` và `Fixed Interval (v0)` để demo A/B.
+  - Lưu bền vững toàn bộ kết quả benchmark ra `server/data/benchmark-runs.jsonl`.
 
----
+### Kết quả đo Mobile (`v1`, iPhone iOS 18.7 → `hiep-macbook16`, `480×360` Q65, `15 FPS`, 1 tay)
 
-## Iteration `v1-ack-pacing` — ACK-Driven Adaptive Frame Pacing
-
-- **Commit:** `b1b9569`
-- **Hypothesis:** Replacing fixed `setInterval(67ms)` with ACK-driven pacing (send next frame immediately upon server response once `elapsed >= 1000 / targetFps`) removes quantization dead-time when E2E latency slightly exceeds one tick (`> 67 ms`), increasing effective AI FPS without adding queueing latency.
-- **Changes:**
-  - Refactored client into clean layers (`services/`, `engine/`, `composables/`, `components/`, commit `0681e11`).
-  - Added `notifyReadyToSend()` & `pacingMode: 'adaptive' | 'fixed'` in `client/src/engine/cameraPipeline.ts` and `client/src/composables/useBenchmarkSession.ts`.
-  - Added JSONL persistence (`server/data/benchmark-runs.jsonl`) and automatic `iteration` tagging.
-
-### `v1` Measured Results (`hiep-macbook16`, Tailscale HTTPS)
-
-| Run # | Device & Mode (`480×360` Q65, target `15 FPS`, `20s`) | Video FPS | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Up / Down (KB/s) | Frame KB | Dropped Ticks | Server Proc CPU / RAM |
-| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| #6 | **Mobile (iOS 18.7)** — Mode A, 1 hand, `adaptive`, `inFlight=1` | 60.0 | **8.6** | 108.9 / 90 / 226 | 97.3 / 10.8 | **239.7** / 9.0 | **27.8** | **0** | 12.1% / 175.3 MB |
-
-### `v1` Observations & New Bottleneck Uncovered
-1. **Zero quantization waste (`dropped = 0`):** With `108.9 ms` E2E on Mobile (`inFlight=1`), the physical sequential ceiling is `1000 / 108.9 = 9.18 FPS`; `v1` achieved **`8.6 FPS` (94% of ceiling)** — whereas fixed `setInterval(67ms)` would have skipped every second tick (`134 ms` period → `~6–7 FPS`).
-2. **Mobile JPEG payload bloat uncovered (`27.8 KB/frame` vs `16.0 KB/frame` on Desktop!):** iOS WebKit's `canvas.toBlob('image/jpeg', 0.65)` produced **74% larger JPEGs** than Desktop Firefox at the exact same `480×360` Q65 (`239.7 KB/s` ≈ `1.92 Mbps` uplink at just 8.6 FPS!), driving **97.3 ms** transport RTT (`p95 = 226 ms`) vs only `10.8 ms` server inference.
-3. **Next hypothesis (`v2-payload-tuning`):** Shrinking upload resolution to MediaPipe's native scale (`256×192` / `320×240`) + lower JPEG Q50 / WebP will cut Mobile frames from `~28 KB` → `~5–8 KB`, directly reducing Mobile `NetRTT` and pushing Mobile AI FPS **above the BRD ≥ 10 FPS target**!
-
----
-
-## Iteration `v2-payload-tuning` — MediaPipe-Matched Resolution, WebP & Encode Telemetry
-
-- **Hypothesis:** Because MediaPipe Hand Landmarker internally downscales to `192×192` / `224×224`, uploading `320×240` or `256×192` at `Q55` (and WebP where supported) reduces frame size by **3×–6×** (`16–28 KB` → `3.4–6.4 KB`), fitting each frame into a single Wi-Fi TX burst and slashing network RTT and `p95` tail spikes without losing hand-tracking accuracy.
-- **Changes:**
-  - Added `256×192 (MediaPipe Native)` resolution and set defaults to `320×240` + `Q55` in `client/src/composables/useBenchmarkSession.ts` & `StreamSettings.vue`.
-  - Added `imageFormat: 'webp' | 'jpeg'` with runtime `detectWebpEncodeSupport()` probe (`blob.type === 'image/webp'`) so Desktop uses WebP automatically while iOS WebKit safely stays on JPEG (avoiding silent PNG fallback).
-  - Added 5-stage latency instrumentation (`clientEncodeAvgMs` for `drawImage + toBlob + arrayBuffer`) in `cameraPipeline.ts`, `metrics.ts`, and `TelemetryHud.vue`.
-- **Automated Wire Verification (`hiep-macbook14` → `hiep-macbook16` Tailscale HTTPS, real hand photo):**
-  - `320×240 WEBP Q55`: **`4.2 KB/frame`**, steady-state E2E **`18.1 ms`** (Server `11.2 ms`), `hands=1`
-  - `256×192 WEBP Q55`: **`3.4 KB/frame`**, steady-state E2E **`20.6 ms`** (Server `10.0 ms`), `hands=1`
-  - `256×192 JPEG Q55`: **`4.8 KB/frame`**, steady-state E2E **`32.6 ms`** (Server `9.9 ms`), `hands=1`
-- **User Browser Run (`v2` vs `v1` on Mobile iOS 18.7, `hiep-macbook16` Tailscale HTTPS):**
-
-| Run # | Iteration & Config | Video FPS | AI FPS | Client Encode | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Frame KB | Up / Down (KB/s) |
+| Lần đo | Thiết bị & cấu hình | Video FPS | AI FPS | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Kích thước ảnh | Up / Down (KB/s) | Tick bị bỏ qua |
 | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| #6 | `v1`: Mobile `480×360` JPEG Q65 | 60.0 | 8.6 | — | 108.9 / 90 / 226 | 97.3 / 10.8 | 27.8 KB | 239.7 / 9.0 |
-| #7 | **`v2`: Mobile `320×240` JPEG Q55** | 60.0 | **9.2** (+7%) | **6.1 ms** | **101.8 / 85 / 193** (-6.5% / -15% p95) | **90.1** / 11.4 | **10.9 KB (-61%)** | **100.6 (-58%)** / 9.4 |
+| #6 | Mobile `v1` (`480×360` JPEG Q65, `adaptive`) | 60.0 | **8.6** | 108.9 / 90 / 226 | 97.3 / 10.8 | **27.8 KB** | **239.7** / 9.0 | **0** |
 
-### `v2` Key Diagnostic Discovery (Why NetRTT stayed ~90 ms on Mobile)
-- Cutting Mobile frame size by **61%** (`27.8 KB → 10.9 KB`) slashed uplink by **58%** (`240 → 101 KB/s`) and trimmed `p95` by **33 ms** (`226 → 193 ms`), yet `NetRTT` only moved from `97.3 ms` → `90.1 ms` even though `tailscale ping` to the iPhone (`[2001:ee0:...]:41641`) is **`24 ms`**!
-- Investigating the WebSocket handshake revealed **`uvicorn` was negotiating `Sec-WebSocket-Extensions: permessage-deflate`** — forcing BOTH the browser and server to run CPU **zlib compression/decompression on already-compressed JPEG frames**!
-- Additionally, on iPhone WebKit the display `<canvas>` was resizing to full native camera resolution (`1280×720` / `1920×1080`) and blitting at 60 FPS on the main thread, contending with WebSocket message dispatch, while Little's Law caps `inFlight=1` at `1000 / 101.8 = 9.8 FPS` regardless of server speed.
-- **Next (`v3-binary-response`):** Disable `permessage-deflate`, switch Server→Client to a compact **binary WebSocket protocol** (`~325 B` landmarks / raw binary JPEG + off-thread `createImageBitmap` for Mode B), and cap preview `<canvas>` to `640×480`.
+- **Đánh giá:**
+  - Số tick bị bỏ qua giảm từ `82–111` xuống **`0`**, đạt **94% trần vật lý** (`1000 / 108.9 = 9.18 FPS` với `inFlight = 1`).
+  - **Phát hiện mới trên iOS:** Bộ nén JPEG của WebKit iOS tạo ảnh **`27.8 KB/frame`** — lớn hơn **74%** so với Firefox Desktop (`16.0 KB`) ở cùng cấu hình `480×360` Q65, kéo băng thông uplink lên `240 KB/s` (~1.9 Mbps) và gây `NetRTT = 97.3 ms`.
+
+---
+
+## Vòng `v2-payload-tuning` — Tối ưu kích thước ảnh, WebP & đo thời gian nén Client
+
+- **Giả thuyết:** Giảm độ phân giải tải lên về `320×240` (và thêm tùy chọn `256×192` sát đầu vào MediaPipe) với chất lượng `Q55` + hỗ trợ `WebP` (tự dò tương thích, fallback an toàn sang JPEG trên iOS tránh lỗi xuất PNG) sẽ giảm dung lượng frame 3–5×, giảm độ trễ mạng và băng thông uplink.
+- **Thay đổi:**
+  - Thêm `256×192 (MediaPipe Native)`, đặt mặc định `320×240` Q55, thêm `detectWebpEncodeSupport()`.
+  - Bổ sung đo thời gian chụp + nén phía client (`client_encode_avg_ms`) vào thanh phân rã độ trễ 5 chặng trên HUD.
+
+### Kết quả so sánh Mobile `v1 → v2` (iPhone iOS 18.7 → `hiep-macbook16`, `15 FPS`, 1 tay)
+
+| Lần đo | Phiên bản & cấu hình | AI FPS | Client Encode | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Kích thước ảnh | Up / Down (KB/s) |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| #6 | `v1`: `480×360` JPEG Q65 | 8.6 | — | 108.9 / 90 / 226 | 97.3 / 10.8 | 27.8 KB | 239.7 / 9.0 |
+| #7 | **`v2`: `320×240` JPEG Q55** | **9.2** (+7%) | **6.1 ms** | **101.8 / 85 / 193** (-6.5% / -15% p95) | **90.1** / 11.4 | **10.9 KB (-61%)** | **100.6 (-58%)** / 9.4 |
+
+- **Phát hiện nút thắt ẩn từ `v2`:**
+  - Dù dung lượng ảnh giảm **61%** và thời gian nén trên iPhone chỉ **`6.1 ms`**, `NetRTT` vẫn giữ ở `90.1 ms` (trong khi `tailscale ping` tới iPhone chỉ `24 ms`).
+  - Kiểm tra WebSocket handshake phát hiện **`uvicorn` mặc định bật `Sec-WebSocket-Extensions: permessage-deflate`** — ép cả trình duyệt lẫn server chạy nén/giải nén **zlib thừa trên dữ liệu ảnh JPEG đã nén sẵn**!
+  - Ngoài ra, `<canvas>` hiển thị trên iPhone đang resize theo độ phân giải gốc của camera (720p/1080p) và vẽ 60 FPS trên main-thread.
+
+---
+
+## Vòng `v3-binary-response` — Giao thức nhị phân `VFR1`, tắt `permessage-deflate`, `ImageBitmap` & giới hạn Canvas 640px
+
+- **Giả thuyết:**
+  1. Tắt `permessage-deflate` loại bỏ hoàn toàn chi phí nén zlib thừa trên gói tin nhị phân.
+  2. Chuyển phản hồi Server → Client sang gói tin nhị phân **`VFR1`** (header `68 B` + `257 B`/bàn tay `Float32` = **`325 B`** cho 1 tay thay vì `~1,400 B` JSON; Mode B nối trực tiếp raw JPEG bytes không Base64 và giải mã ngoài main-thread bằng `createImageBitmap()`).
+  3. Giới hạn cạnh dài `<canvas>` hiển thị tối đa `640 px` để giảm tải vẽ 60 FPS trên iPhone.
+
+### Kết quả đo tự động trên dây (`hiep-macbook14` → `hiep-macbook16`, Tailscale HTTPS)
+- Xác nhận header `Sec-WebSocket-Extensions: permessage-deflate` đã bị loại bỏ hoàn toàn.
+- **Mode A (`320×240` Q55, `15 FPS`):** Phản hồi chỉ **`325 B`**, downlink giảm **71%** (`16.3 → 4.8 KB/s`), đạt **`15.1 AI FPS`**, E2E **`21.9 / 30.1 ms`** (avg/p95).
+- **Mode B (`480×360` Q65 + lọc CLAHE + trả JPEG nhị phân, `15 FPS`):** So với `v0` JSON+Base64 (`13.4 FPS`, `40.6 / 63.3 ms`, `305.8 KB/s`), `v3` tăng lên **`14.4 FPS`**, giảm E2E xuống **`35.2 / 54.9 ms`** (-13.3%) và giảm downlink xuống **`230.6 KB/s`** (**-25%**).
+
+### Kết quả tổng hợp tiến trình tối ưu trên Mobile (`v1 → v2 → v3`, iPhone iOS 18.7 → `hiep-macbook16`)
+
+| Lần đo | Phiên bản & cấu hình | AI FPS | Client Encode | E2E avg / p50 / p95 (ms) | Net RTT / Server AI (ms) | Kích thước ảnh | Up / Down (KB/s) |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| #6 | `v1`: `480×360` JPEG Q65, 1 tay | 8.6 | — | 108.9 / 90 / 226 | 97.3 / 10.8 | 27.8 KB | 239.7 / 9.0 |
+| #7 | `v2`: `320×240` JPEG Q55, 1 tay | 9.2 | 6.1 ms | 101.8 / 85 / 193 | 90.1 / 11.4 | 10.9 KB | 100.6 / 9.4 |
+| **#8** | **`v3`: `320×240` JPEG Q55, 1 tay (Binary `VFR1`)** | **10.0** *(đạt mục tiêu ≥ 10 FPS!)* | **6.3 ms** | **93.2 / 76 / 184** (-14.4% / -18.6% p95) | **82.3** / **10.5** | **11.4 KB** | **113.5 / 3.2 (-66% down)** |
+| #9 | `v3`: `320×240` JPEG Q55, **2 tay** (Binary `VFR1`) | 5.3 | 6.1 ms | 189.2 / 153 / 558 | 162.1 / 26.7 | 11.8 KB | 62.4 / **3.0** |
+
+---
+
+## Tổng kết bài học rút ra cho quyết định kiến trúc Tuần 1
+
+1. **Tối ưu tuần tự mang lại cải thiện định lượng rõ rệt trên Mobile:** Từ `v1` đến `v3` (1 tay), AI FPS tăng từ **`8.6 → 10.0 FPS`** (+16%, vượt ngưỡng mục tiêu BRD `>= 10 FPS`), E2E giảm **`108.9 → 93.2 ms`** (`p95: 226 → 184 ms`), uplink giảm **-53%** (`240 → 113.5 KB/s`), và downlink giảm **-66%** (`9.0 → 3.2 KB/s`).
+2. **Nút thắt cốt lõi của Server-side Processing vẫn nằm ở mạng không dây + TCP và chi phí máy chủ:**
+   - Ngay cả khi MediaPipe trên server chỉ mất `10.8 ms` (1 tay) hoặc `27.1 ms` (2 tay), độ trễ mạng + VPN/TLS qua TCP trên di động vẫn chiếm **80–88%** tổng E2E (`82–162 ms`), dễ tụt xuống `5.3 FPS` khi theo dõi 2 tay hoặc mạng chập chờn.
+   - Chi phí hạ tầng tăng tuyến tính theo số người dùng đồng thời (~`56 MB` RAM + ~`25–30%` 1 nhân CPU mỗi bệnh nhân; bão hòa ở ~16–20 kết nối trên máy i9 16 luồng, tức chỉ ~3–5 kết nối trên VPS thông thường).
+   - Về **quyền riêng tư (BRD §4.2):** Server-side bắt buộc truyền hình ảnh thô lên máy chủ nên không phù hợp với chế độ `Skeleton Only` bảo vệ quyền riêng tư bệnh nhân.
+3. **Khuyến nghị kiến trúc:** Nếu 2 phương án **Client-side** đạt `>= 10 AI FPS` ổn định trên thiết bị di động, nên ưu tiên **Client-side Processing** làm kiến trúc chính cho VisionFlow; chỉ dùng Server-side như phương án dự phòng có cấu hình WebRTC (UDP) nếu cần hỗ trợ thiết bị quá yếu không chạy được WASM/WebGL.

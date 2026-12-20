@@ -35,4 +35,4 @@ COPY --from=client-builder /build/client/dist /app/client-dist
 RUN /app/.venv/bin/python download_model.py
 
 EXPOSE 8765
-CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8765"]
+CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8765", "--ws-per-message-deflate", "false"]

@@ -30,7 +30,7 @@ export function renderFrameToCanvas(params: {
   width: number
   height: number
   video: HTMLVideoElement
-  processedImage: HTMLImageElement | null
+  processedBitmap: ImageBitmap | null
   displayMode: DisplayMode
   filterMode: FilterMode
   mirror: boolean
@@ -42,7 +42,7 @@ export function renderFrameToCanvas(params: {
     width,
     height,
     video,
-    processedImage,
+    processedBitmap,
     displayMode,
     filterMode,
     mirror,
@@ -66,12 +66,11 @@ export function renderFrameToCanvas(params: {
     return
   }
 
-  // Draw base video (either server-returned processed image or local camera)
+  // Draw base video (either off-thread decoded server bitmap or local camera)
   const useServerImg =
     (displayMode === 'processed' || displayMode === 'ai-overlay') &&
-    processedImage !== null &&
-    processedImage.complete &&
-    processedImage.naturalWidth > 0
+    processedBitmap !== null &&
+    processedBitmap.width > 0
 
   ctx.save()
   if (mirror) {
@@ -80,7 +79,7 @@ export function renderFrameToCanvas(params: {
   }
 
   if (useServerImg) {
-    ctx.drawImage(processedImage!, 0, 0, width, height)
+    ctx.drawImage(processedBitmap!, 0, 0, width, height)
   } else {
     if (displayMode === 'processed' || displayMode === 'ai-overlay') {
       ctx.filter = getCanvasFilterCss(filterMode)

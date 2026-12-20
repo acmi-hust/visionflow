@@ -3,7 +3,7 @@ export type FilterMode = 0 | 1 | 2 | 3
 export type PacingMode = 'adaptive' | 'fixed'
 export type ImageFormat = 'jpeg' | 'webp'
 
-export const BENCHMARK_ITERATION = 'v2-payload-tuning'
+export const BENCHMARK_ITERATION = 'v3-binary-response'
 
 export interface HandResult {
   handedness: string
@@ -54,13 +54,12 @@ export interface ServerFrameResponse {
   type: 'result'
   seq: number
   client_send_ms: number
-  server_ts_ms: number
-  frame_shape: [number, number]
   hands: HandResult[]
   exercise: ExerciseResult
   timings_ms: ServerTimingsMs
   server: ServerTelemetrySnapshot
-  processed_jpeg_b64: string | null
+  processed_frame_bytes: Uint8Array | null
+  processed_frame_mime: string | null
 }
 
 export interface StreamConfig {

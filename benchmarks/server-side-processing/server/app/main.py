@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from download_model import ensure_model
 
-from .processor import HandSessionProcessor
+from .processor import HandSessionProcessor, pack_binary_result
 from .telemetry import ServerTelemetry
 
 logging.basicConfig(
@@ -193,8 +193,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         executor, processor.process_frame, raw_bytes
                     )
                     telemetry.record_frame()
-                    result["server"] = telemetry.snapshot()
-                    await websocket.send_json(result)
+                    packet = pack_binary_result(result, telemetry.snapshot())
+                    await websocket.send_bytes(packet)
                 except ValueError as exc:
                     await websocket.send_json({"type": "error", "message": str(exc)})
                 continue

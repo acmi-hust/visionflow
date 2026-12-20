@@ -1,31 +1,40 @@
-# Week 1 Benchmark — Server-side Processing (Issue #4)
+# Benchmark Tuần 1 — Xử lý AI phía Server (Server-side Processing)
 
-Self-contained prototype for **VisionFlow (Đề tài 14)** benchmarking **Server-side AI Processing** against the two client-side alternatives (BRD v1.2 §4.2, [Issue #4](https://github.com/acmi-hust/web-dev-tech/issues/4)).
+Prototype độc lập cho đề tài **VisionFlow (Đề tài 14 — IT4409)** nhằm đo đạc hiệu năng phương án **Server-side Processing** (stream frame từ trình duyệt lên server để xử lý ảnh + chạy MediaPipe tập trung rồi trả kết quả AI về client) để so sánh với 2 phương án client-side theo [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline) và [Issue #4](https://github.com/acmi-hust/web-dev-tech/issues/4).
 
-## Architecture
+> Giao diện ứng dụng (UI) giữ nguyên tiếng Anh cho đồng nhất với bộ công cụ kỹ thuật; toàn bộ tài liệu, nhật ký tối ưu và báo cáo viết bằng tiếng Việt.
+
+## Kiến trúc hệ thống (Phiên bản `v3-binary-response`)
 
 ```
-Browser (Vue 3 + TS + Canvas)                 Python FastAPI Server (OpenCV + MediaPipe)
-┌──────────────────────────────┐              ┌─────────────────────────────────────────┐
-│ getUserMedia() -> <video>    │              │ /ws (Binary WebSocket)                  │
-│   ├─ Configurable Res / JPEG │  24B header  │   ├─ cv2.imdecode (JPEG -> BGR)         │
-│   ├─ Target FPS (10–30 FPS)  │ + JPEG bytes │   ├─ OpenCV filter (None/Gray/CLAHE/Edge│
-│   └─ In-flight Backpressure  ├─────────────►│   ├─ MediaPipe HandLandmarker (21 lms)  │
-│                              │              │   ├─ Hand Open-Close Rep State Machine  │
-│ <canvas> 4 Display Modes     │◄─────────────┤   ├─ psutil CPU/RAM + Timings Telemetry │
-│ + Live Telemetry HUD         │  Compact JSON│   └─ JSONL Benchmark Run Persistence    │
-└──────────────────────────────┘  (~1.8 KB)   └─────────────────────────────────────────┘
+Trình duyệt (Vue 3 + TS + Canvas)              Server Python FastAPI (OpenCV + MediaPipe)
+┌──────────────────────────────┐               ┌───────────────────────────────────────────┐
+│ getUserMedia() -> <video>    │               │ /ws (Binary WebSocket, tắt deflate)       │
+│   ├─ Độ phân giải 256×192+   │  Header 24B   │   ├─ cv2.imdecode (JPEG / WebP -> BGR)    │
+│   ├─ WebP / JPEG + Quality   │ + ảnh nén     │   ├─ Bộ lọc OpenCV (None/Gray/CLAHE/Canny)│
+│   └─ ACK-driven Pacing       ├──────────────►│   ├─ MediaPipe HandLandmarker (21 điểm)   │
+│                              │               │   ├─ Đếm nhịp Hand Open–Close (EMA)       │
+│ <canvas> (giới hạn 640px)    │◄──────────────┤   ├─ Telemetry CPU/RAM (psutil)           │
+│ + ImageBitmap off-thread     │  Nhị phân     │   └─ Lưu lịch sử JSONL (server/data/)     │
+│ + HUD Telemetry 5 chặng      │  VFR1 (~325B) │                                           │
+└──────────────────────────────┘               └───────────────────────────────────────────┘
 ```
 
-### Benchmark Focus
-- **Zero-friction streaming:** Clicking **Start Camera** connects immediately to `/ws` across all 4 display modes (`Original`, `Processed`, `AI Overlay`, `Skeleton Only`) to measure real-world FPS, E2E latency, network bandwidth, and server load.
-- **Persistent run history:** Every timed run (`15s`/`20s`/`30s`) is automatically appended to `server/data/benchmark-runs.jsonl` and queryable via `GET /api/benchmark-runs`.
+### Cấu trúc thư mục
+- `server/` — Backend Python 3.12 + FastAPI + OpenCV + MediaPipe `HandLandmarker` (`VIDEO` mode riêng cho từng phiên WebSocket), tự động tải model `hand_landmarker.task` và lưu kết quả benchmark vào `server/data/benchmark-runs.jsonl`.
+- `client/` — Ứng dụng web Vue 3 + TypeScript + Tailwind CSS tách lớp rõ ràng:
+  - `src/services/` (`api.ts`, `protocol.ts`, `wsClient.ts`) — Giao tiếp HTTP & gói tin nhị phân WebSocket.
+  - `src/engine/` (`cameraPipeline.ts`, `renderer.ts`, `metrics.ts`) — Vòng lặp camera/canvas thuần TS ngoài reactive proxy của Vue.
+  - `src/composables/` (`useBenchmarkSession.ts`) — Cầu nối trạng thái cho tầng UI.
+  - `src/components/` (`DisplayModeBar.vue`, `VideoStage.vue`, `StreamSettings.vue`, `TelemetryHud.vue`).
+- `scripts/` — Script chạy local (`dev-local.sh`), deploy remote qua Tailscale HTTPS (`deploy-remote.sh`), và kịch bản stress-test đa kết nối (`load_test.py`).
+- `OPTIMIZATION_LOG.md` — Nhật ký chi tiết từng vòng tối ưu độ trễ (`v0` → `v1` → `v2` → `v3`) kèm số liệu đo thực tế.
 
 ---
 
-## Quick Start (Local)
+## Hướng dẫn chạy Local
 
-Prerequisites: **Node.js >= 20**, **`uv`** (Python package manager — automatically manages Python 3.12).
+Yêu cầu: **Node.js >= 20**, **`uv`** (tự động cài Python 3.12).
 
 ```bash
 cd benchmarks/server-side-processing
@@ -33,16 +42,16 @@ chmod +x scripts/dev-local.sh
 ./scripts/dev-local.sh
 ```
 
-Open `http://localhost:8765` (localhost is a secure context for `getUserMedia()`).
+Mở trình duyệt tại `http://localhost:8765` (`localhost` là ngữ cảnh bảo mật nên `getUserMedia()` hoạt động trực tiếp).
 
-### Development Mode (Hot Reload)
+### Chạy chế độ Development (Hot Reload)
 Terminal 1 (Server):
 ```bash
 cd server
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e .
 .venv/bin/python download_model.py
-.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765 --ws-per-message-deflate false --reload
 ```
 Terminal 2 (Client):
 ```bash
@@ -50,26 +59,26 @@ cd client
 npm install
 npm run dev
 ```
-Open `http://localhost:5173` (Vite proxies `/api` and `/ws` to `127.0.0.1:8765`).
+Mở `http://localhost:5173` (Vite tự proxy `/api` và `/ws` sang cổng `8765`).
 
 ---
 
-## Docker / Caddy Deployment
+## Triển khai Docker / Caddy
 
 ```bash
 cd benchmarks/server-side-processing
 docker compose up --build -d
 ```
-For a public domain with automatic HTTPS via Caddy:
+Triển khai với domain công khai + HTTPS tự động qua Caddy:
 ```bash
-DOMAIN=bench.yourdomain.com docker compose --profile caddy up --build -d
+DOMAIN=bench.example.com docker compose --profile caddy up --build -d
 ```
 
 ---
 
-## Remote Deployment on `hiep-macbook16` (Tailscale HTTPS)
+## Triển khai lên server thử nghiệm `hiep-macbook16` (Tailscale HTTPS)
 
-Browsers (especially iOS Safari on Mobile) require **HTTPS** for `getUserMedia()` on non-localhost origins. Using Tailscale Serve provides a trusted Let's Encrypt certificate over the tailnet:
+Trình duyệt di động (đặc biệt iOS Safari/WebKit) bắt buộc **HTTPS** mới cấp quyền `getUserMedia()` cho máy chủ từ xa. Sử dụng **Tailscale Serve** cấp chứng chỉ Let's Encrypt hợp lệ trong tailnet:
 
 ```bash
 cd benchmarks/server-side-processing
@@ -77,29 +86,28 @@ chmod +x scripts/deploy-remote.sh
 ./scripts/deploy-remote.sh
 ```
 
-This builds the Vue 3 client, syncs the prototype to `hiep-macbook16:~/visionflow-w1-benchmark`, starts FastAPI on `127.0.0.1:8765`, and exposes it over HTTPS via:
-
+Địa chỉ truy cập HTTPS sau khi deploy:
 ```
 https://hiep-macbook16.coho-mimosa.ts.net:8443
 ```
 
 ---
 
-## Running Benchmarks
+## Quy trình đo Benchmark
 
-### 1. Interactive Desktop & Mobile Runs (UI)
-1. Open the app URL on Desktop (Chrome) and Mobile (iPhone Safari over Tailscale HTTPS).
-2. Click **Start Camera**, hold one hand clearly in frame, and enable the **Consent** checkbox.
-3. Verify live 21-landmark skeleton tracking & Hand Open–Close rep counter.
-4. Click **Run 20s Benchmark** to capture avg/p50/p95 E2E latency, Video FPS, AI FPS, Uplink/Downlink KB/s, Server CPU/RAM, and Client JS Heap.
-5. Results are automatically saved in server memory (`GET /api/benchmark-runs`) and can be copied directly as Markdown for Issue #4.
+### 1. Đo tương tác trên Desktop & Mobile (qua giao diện web)
+1. Mở địa chỉ server trên Desktop (Firefox/Chrome) và Mobile (iPhone qua Tailscale HTTPS).
+2. Nhấn **Start Camera** — hệ thống tự kết nối `/ws` và bắt đầu stream frame + hiển thị 21 hand landmarks.
+3. Chọn cấu hình cần đo (độ phân giải, WebP/JPEG, chất lượng, Target FPS, Mode A chỉ trả landmarks hoặc Mode B trả cả ảnh đã lọc OpenCV).
+4. Nhấn **Run 20s Benchmark** để ghi nhận số liệu tổng hợp (Video FPS, AI FPS, Client Encode ms, E2E avg/p50/p95, Net RTT, Server Inference, Uplink/Downlink KB/s, CPU/RAM).
+5. Kết quả tự động lưu xuống `server/data/benchmark-runs.jsonl` và tra cứu qua `GET /api/benchmark-runs`.
 
-### 2. Multi-Client Concurrency Stress Test
+### 2. Đo khả năng mở rộng đa kết nối đồng thời (`load_test.py`)
 ```bash
 cd benchmarks/server-side-processing
 server/.venv/bin/python scripts/load_test.py \
-  --url "wss://hiep-macbook16.coho-mimosa.ts.net:8443/ws?consent=1" \
-  --concurrency 1,2,4,8,12,16 \
-  --duration 15 --fps 15 --width 480 --height 360 --quality 65
+  --url "wss://hiep-macbook16.coho-mimosa.ts.net:8443/ws" \
+  --concurrency 1,2,4,8,12,16,24,32 \
+  --duration 10 --fps 15 --width 480 --height 360 --quality 65
 ```
-Pass `--image path/to/hand.jpg` to benchmark steady-state MediaPipe landmark tracking (instead of palm-search fallback).
+Truyền thêm `--image <đường_dẫn_ảnh_bàn_tay>` để đo trạng thái tracking ổn định của MediaPipe `VIDEO` mode, và `--filter-mode 2 --return-processed` để đo Mode B (trả ảnh đã lọc CLAHE).

@@ -45,7 +45,7 @@ if [ -f "$PID_FILE" ]; then
   sleep 0.5
 fi
 
-nohup .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT" \
+nohup .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT" --ws-per-message-deflate false \
   > "${REMOTE_DIR/#\~/$HOME}/server.log" 2>&1 < /dev/null &
 echo $! > "$PID_FILE"
 sleep 4
