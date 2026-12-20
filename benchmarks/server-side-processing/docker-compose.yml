@@ -1,0 +1,33 @@
+services:
+  benchmark-server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: visionflow-w1-server-benchmark
+    ports:
+      - "8765:8765"
+    environment:
+      - INFERENCE_WORKERS=8
+    restart: unless-stopped
+
+  # Optional Caddy TLS reverse proxy for public domain deployments:
+  #   DOMAIN=bench.example.com docker compose --profile caddy up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - benchmark-server
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

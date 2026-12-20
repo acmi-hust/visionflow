@@ -1,0 +1,246 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import type { BenchmarkSummary, LiveMetrics, ServerInfo } from '../types'
+import { formatSummaryMarkdown } from '../lib/metrics'
+
+const props = defineProps<{
+  metrics: LiveMetrics
+  serverInfo: ServerInfo | null
+  benchmarkRunning: boolean
+  benchmarkRemainingS: number
+  benchmarkDurationS: number
+  lastSummary: BenchmarkSummary | null
+  lastSaveStatus: string | null
+  canRunBenchmark: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'start-benchmark'): void
+  (e: 'update:benchmarkDurationS', val: number): void
+}>()
+
+const copied = ref(false)
+
+const latencyBreakdown = computed(() => {
+  const total = Math.max(1, props.metrics.e2eAvgMs)
+  const netPct = Math.min(100, (props.metrics.networkRttAvgMs / total) * 100)
+  const decPct = Math.min(100 - netPct, (props.metrics.serverDecodeAvgMs / total) * 100)
+  const prePct = Math.min(100 - netPct - decPct, (props.metrics.serverPreprocessAvgMs / total) * 100)
+  const infPct = Math.max(0, 100 - netPct - decPct - prePct)
+  return { netPct, decPct, prePct, infPct }
+})
+
+async function copyMarkdown(): Promise<void> {
+  if (!props.lastSummary) return
+  const md = formatSummaryMarkdown(props.lastSummary)
+  try {
+    await navigator.clipboard.writeText(md)
+    copied.value = true
+    setTimeout(() => {
+      copied.value = false
+    }, 2000)
+  } catch {
+    // Fallback ignored
+  }
+}
+</script>
+
+<template>
+  <section class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">
+        Live Telemetry HUD
+      </h2>
+      <div class="flex items-center gap-2">
+        <select
+          :value="benchmarkDurationS"
+          @change="emit('update:benchmarkDurationS', Number(($event.target as HTMLSelectElement).value))"
+          :disabled="benchmarkRunning"
+          class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+        >
+          <option :value="15">15s run</option>
+          <option :value="20">20s run</option>
+          <option :value="30">30s run</option>
+        </select>
+        <button
+          type="button"
+          :disabled="!canRunBenchmark || benchmarkRunning"
+          @click="emit('start-benchmark')"
+          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40"
+          :class="
+            benchmarkRunning
+              ? 'bg-amber-500 text-slate-950 animate-pulse'
+              : 'bg-teal-500 text-slate-950 hover:bg-teal-400'
+          "
+        >
+          {{
+            benchmarkRunning
+              ? `Recording... ${benchmarkRemainingS}s`
+              : `Run ${benchmarkDurationS}s Benchmark`
+          }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Primary KPI Grid -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+        <div class="text-[11px] uppercase text-slate-400">Video FPS</div>
+        <div class="mt-1 font-mono text-2xl font-bold text-slate-100">
+          {{ metrics.videoFps.toFixed(1) }}
+        </div>
+        <div class="text-[11px] text-slate-500">Target: 15–30 FPS</div>
+      </div>
+
+      <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+        <div class="text-[11px] uppercase text-slate-400">AI Inference FPS</div>
+        <div
+          class="mt-1 font-mono text-2xl font-bold"
+          :class="
+            metrics.aiFps >= 10
+              ? 'text-teal-400'
+              : metrics.aiFps > 0
+                ? 'text-amber-400'
+                : 'text-slate-500'
+          "
+        >
+          {{ metrics.aiFps.toFixed(1) }}
+        </div>
+        <div class="text-[11px] text-slate-500">Target: &ge; 10 FPS</div>
+      </div>
+
+      <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+        <div class="text-[11px] uppercase text-slate-400">E2E Latency</div>
+        <div class="mt-1 font-mono text-2xl font-bold text-sky-400">
+          {{ metrics.e2eAvgMs.toFixed(0) }}<span class="text-sm font-normal text-slate-400"> ms</span>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">
+          p50 {{ metrics.e2eP50Ms.toFixed(0) }} / p95 {{ metrics.e2eP95Ms.toFixed(0) }}
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+        <div class="text-[11px] uppercase text-slate-400">Bandwidth (Up / Down)</div>
+        <div class="mt-1 font-mono text-lg font-bold text-amber-300">
+          {{ metrics.uplinkKbps.toFixed(0) }}
+          <span class="text-slate-500">/</span>
+          {{ metrics.downlinkKbps.toFixed(1) }}
+          <span class="text-xs font-normal text-slate-400">KB/s</span>
+        </div>
+        <div class="text-[11px] font-mono text-slate-400">
+          ~{{ metrics.avgFrameKb.toFixed(1) }} KB/frame
+        </div>
+      </div>
+    </div>
+
+    <!-- Latency Breakdown Bar -->
+    <div class="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+      <div class="flex flex-wrap justify-between text-xs">
+        <span class="text-slate-300 font-medium">Latency Breakdown</span>
+        <span class="font-mono text-slate-400">
+          Net RTT {{ metrics.networkRttAvgMs.toFixed(1) }}ms &bull;
+          Decode {{ metrics.serverDecodeAvgMs.toFixed(1) }}ms &bull;
+          Filter {{ metrics.serverPreprocessAvgMs.toFixed(1) }}ms &bull;
+          MediaPipe {{ metrics.serverInferenceAvgMs.toFixed(1) }}ms
+        </span>
+      </div>
+      <div class="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          class="bg-sky-500 transition-all duration-200"
+          :style="{ width: `${latencyBreakdown.netPct}%` }"
+          title="Network RTT"
+        />
+        <div
+          class="bg-indigo-400 transition-all duration-200"
+          :style="{ width: `${latencyBreakdown.decPct}%` }"
+          title="JPEG Decode"
+        />
+        <div
+          class="bg-amber-400 transition-all duration-200"
+          :style="{ width: `${latencyBreakdown.prePct}%` }"
+          title="OpenCV Filter"
+        />
+        <div
+          class="bg-teal-400 transition-all duration-200"
+          :style="{ width: `${latencyBreakdown.infPct}%` }"
+          title="MediaPipe Inference"
+        />
+      </div>
+    </div>
+
+    <!-- Server & Client Resource Telemetry -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+      <div class="rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5">
+        <div class="text-slate-400">Server CPU</div>
+        <div class="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+          Sys {{ metrics.serverCpuPercent.toFixed(1) }}%
+        </div>
+        <div class="font-mono text-[11px] text-slate-400">
+          Proc {{ metrics.serverProcCpuPercent.toFixed(0) }}% ({{ metrics.serverProcCpuNormalizedPercent.toFixed(1) }}% norm)
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5">
+        <div class="text-slate-400">Server RAM</div>
+        <div class="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+          {{ metrics.serverRamMb.toFixed(1) }} MB
+        </div>
+        <div class="font-mono text-[11px] text-slate-400">
+          Active clients: {{ metrics.serverActiveClients }}
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5">
+        <div class="text-slate-400">Client JS Heap</div>
+        <div class="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+          {{ metrics.clientHeapMb !== null ? `${metrics.clientHeapMb.toFixed(1)} MB` : 'N/A (Safari)' }}
+        </div>
+        <div class="font-mono text-[11px] text-slate-400">
+          In-flight: {{ metrics.inFlight }}
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5">
+        <div class="text-slate-400">Frames (Rx / Skip)</div>
+        <div class="mt-0.5 font-mono text-sm font-semibold text-slate-100">
+          {{ metrics.receivedFrames }} / {{ metrics.droppedFrames }}
+        </div>
+        <div class="font-mono text-[11px] text-slate-400">
+          Sent: {{ metrics.sentFrames }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Server Hardware Banner -->
+    <div
+      v-if="serverInfo"
+      class="rounded-lg border border-slate-800/80 bg-slate-950/40 px-3 py-2 text-[11px] font-mono text-slate-400 flex flex-wrap gap-x-4 gap-y-1"
+    >
+      <span><strong class="text-slate-300">Server:</strong> {{ serverInfo.hostname }}</span>
+      <span><strong class="text-slate-300">CPU:</strong> {{ serverInfo.cpu_model }} ({{ serverInfo.cpu_cores_logical }}T)</span>
+      <span><strong class="text-slate-300">RAM:</strong> {{ serverInfo.total_ram_gb }} GB</span>
+      <span><strong class="text-slate-300">MediaPipe:</strong> v{{ serverInfo.mediapipe_version }} (Py {{ serverInfo.python_version }})</span>
+    </div>
+
+    <!-- Benchmark Summary Card -->
+    <div
+      v-if="lastSummary"
+      class="rounded-lg border border-teal-500/40 bg-teal-500/5 p-3 space-y-2"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-xs font-semibold text-teal-300">
+          Benchmark Captured ({{ lastSummary.device_type.toUpperCase() }} &bull; {{ lastSummary.duration_s }}s)
+          <span v-if="lastSaveStatus" class="ml-2 font-normal text-slate-400">{{ lastSaveStatus }}</span>
+        </div>
+        <button
+          type="button"
+          @click="copyMarkdown"
+          class="rounded bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+        >
+          {{ copied ? 'Copied Markdown!' : 'Copy Issue #4 Markdown' }}
+        </button>
+      </div>
+      <pre class="overflow-x-auto rounded bg-slate-950/90 p-2.5 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">{{ formatSummaryMarkdown(lastSummary) }}</pre>
+    </div>
+  </section>
+</template>
