@@ -37,6 +37,7 @@ export function useBenchmarkSession() {
     resolution: '480x360',
     jpegQuality: 0.65,
     targetFps: 15,
+    pacingMode: 'adaptive',
     maxInFlight: 1,
     filterMode: 0,
     returnProcessedFrame: false,
@@ -55,6 +56,7 @@ export function useBenchmarkSession() {
       wsError.value = error
       if (status === 'connected') {
         tracker.clearInFlight()
+        pipeline.notifyReadyToSend()
       } else if (status === 'disconnected') {
         tracker.clearInFlight()
         pipeline.clearAiOverlay()
@@ -69,6 +71,8 @@ export function useBenchmarkSession() {
       pipeline.updateAiResult(res.hands, res.exercise, res.processed_jpeg_b64)
       detectedHandsCount.value = res.hands.length
       repCount.value = res.exercise.rep_count
+      // ACK-driven pacing: immediately wake pipeline for the next frame
+      pipeline.notifyReadyToSend()
     },
     onRepsReset() {
       repCount.value = 0
@@ -84,7 +88,9 @@ export function useBenchmarkSession() {
     canSendFrame: () => {
       if (!wsClient.isOpen) return false
       if (tracker.inFlight >= config.maxInFlight) {
-        tracker.recordDroppedFrame()
+        if (config.pacingMode === 'fixed') {
+          tracker.recordDroppedFrame()
+        }
         return false
       }
       return true
@@ -206,7 +212,7 @@ export function useBenchmarkSession() {
   )
 
   watch(
-    () => config.targetFps,
+    () => [config.targetFps, config.pacingMode],
     () => pipeline.restartSendLoop()
   )
 

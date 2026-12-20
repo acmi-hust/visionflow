@@ -133,6 +133,7 @@ async def info() -> dict[str, Any]:
 async def save_benchmark_run(payload: dict[str, Any]) -> JSONResponse:
     """Persist benchmark run summary to memory and disk (JSONL)."""
     allowed_keys = {
+        "iteration",
         "label",
         "device_type",
         "user_agent",

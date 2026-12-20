@@ -1,5 +1,8 @@
 export type DisplayMode = 'original' | 'processed' | 'ai-overlay' | 'skeleton-only'
 export type FilterMode = 0 | 1 | 2 | 3
+export type PacingMode = 'adaptive' | 'fixed'
+
+export const BENCHMARK_ITERATION = 'v1-ack-pacing'
 
 export interface HandResult {
   handedness: string
@@ -63,6 +66,7 @@ export interface StreamConfig {
   resolution: '320x240' | '480x360' | '640x480' | '960x720'
   jpegQuality: number
   targetFps: number
+  pacingMode: PacingMode
   maxInFlight: number
   filterMode: FilterMode
   returnProcessedFrame: boolean
@@ -98,6 +102,7 @@ export interface LiveMetrics {
 }
 
 export interface BenchmarkSummary {
+  iteration: string
   label: string
   device_type: 'desktop' | 'mobile'
   user_agent: string

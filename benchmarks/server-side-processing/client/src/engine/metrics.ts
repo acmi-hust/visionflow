@@ -1,8 +1,9 @@
-import type {
-  BenchmarkSummary,
-  LiveMetrics,
-  ServerFrameResponse,
-  StreamConfig,
+import {
+  BENCHMARK_ITERATION,
+  type BenchmarkSummary,
+  type LiveMetrics,
+  type ServerFrameResponse,
+  type StreamConfig,
 } from '../types'
 
 interface TimedSample {
@@ -203,6 +204,7 @@ export class MetricsTracker {
     const isMobile = /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent)
 
     return {
+      iteration: BENCHMARK_ITERATION,
       label,
       device_type: isMobile ? 'mobile' : 'desktop',
       user_agent: navigator.userAgent,
@@ -300,8 +302,8 @@ export class MetricsTracker {
 export function formatSummaryMarkdown(s: BenchmarkSummary): string {
   const m = s.metrics
   return [
-    `### Benchmark Run: ${s.label} (${s.device_type.toUpperCase()})`,
-    `- **Target Server:** \`${s.server_host}\` | **Config:** \`${s.config.resolution}\`, JPEG \`${s.config.jpegQuality}\`, Target \`${s.config.targetFps} FPS\`, Filter \`${s.config.filterMode}\`, ReturnFrame \`${s.config.returnProcessedFrame}\`, Duration \`${s.duration_s}s\``,
+    `### Benchmark Run: ${s.label} [${s.iteration}] (${s.device_type.toUpperCase()})`,
+    `- **Target Server:** \`${s.server_host}\` | **Config:** \`${s.config.resolution}\`, JPEG \`${s.config.jpegQuality}\`, Target \`${s.config.targetFps} FPS\` (\`${s.config.pacingMode}\`), Filter \`${s.config.filterMode}\`, ReturnFrame \`${s.config.returnProcessedFrame}\`, Duration \`${s.duration_s}s\``,
     `- **Video FPS:** ${m.video_fps_avg} FPS`,
     `- **AI Inference FPS:** ${m.ai_fps_avg} FPS`,
     `- **E2E Latency (RTT + inference):** avg ${m.e2e_avg_ms} ms (p50: ${m.e2e_p50_ms} ms, p95: ${m.e2e_p95_ms} ms) — Network RTT: ${m.network_rtt_avg_ms} ms | Server total: ${m.server_total_avg_ms} ms (MediaPipe: ${m.server_inference_avg_ms} ms)`,

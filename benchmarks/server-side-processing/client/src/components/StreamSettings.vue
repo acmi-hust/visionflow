@@ -64,15 +64,13 @@ const emit = defineEmits<{
       </label>
 
       <label class="space-y-1">
-        <span class="text-slate-400">Server OpenCV Filter</span>
+        <span class="text-slate-400">Frame Pacing</span>
         <select
-          v-model.number="config.filterMode"
+          v-model="config.pacingMode"
           class="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
         >
-          <option :value="0">None (Raw)</option>
-          <option :value="1">Grayscale</option>
-          <option :value="2">CLAHE Enhance</option>
-          <option :value="3">Canny Edges</option>
+          <option value="adaptive">ACK-Driven Adaptive (v1)</option>
+          <option value="fixed">Fixed Interval (v0)</option>
         </select>
       </label>
 
@@ -89,6 +87,19 @@ const emit = defineEmits<{
       </label>
 
       <label class="space-y-1">
+        <span class="text-slate-400">Server OpenCV Filter</span>
+        <select
+          v-model.number="config.filterMode"
+          class="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+        >
+          <option :value="0">None (Raw)</option>
+          <option :value="1">Grayscale</option>
+          <option :value="2">CLAHE Enhance</option>
+          <option :value="3">Canny Edges</option>
+        </select>
+      </label>
+
+      <label class="space-y-1">
         <span class="text-slate-400">Max Hands</span>
         <select
           v-model.number="config.maxHands"
@@ -99,13 +110,13 @@ const emit = defineEmits<{
         </select>
       </label>
 
-      <label class="space-y-1">
+      <label class="space-y-1 col-span-2">
         <span class="text-slate-400">Run Label (optional)</span>
         <input
           :value="benchmarkLabel"
           @input="emit('update:benchmarkLabel', ($event.target as HTMLInputElement).value)"
           type="text"
-          placeholder="e.g. iPhone15-Tailscale"
+          placeholder="e.g. v1-desktop-modeA or v1-iphone-modeB"
           class="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 placeholder:text-slate-600"
         />
       </label>

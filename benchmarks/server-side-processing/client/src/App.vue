@@ -4,6 +4,7 @@ import StreamSettings from './components/StreamSettings.vue'
 import TelemetryHud from './components/TelemetryHud.vue'
 import VideoStage from './components/VideoStage.vue'
 import { useBenchmarkSession } from './composables/useBenchmarkSession'
+import { BENCHMARK_ITERATION } from './types'
 
 const {
   cameraActive,
@@ -42,7 +43,7 @@ const {
         <div>
           <div class="flex items-center gap-2">
             <span class="rounded bg-teal-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-teal-300">
-              ISSUE #4 &bull; W1 BENCHMARK
+              ISSUE #4 &bull; {{ BENCHMARK_ITERATION }}
             </span>
             <h1 class="text-base font-bold tracking-tight text-white">
               VisionFlow — Server-side AI Processing

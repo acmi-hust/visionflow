@@ -26,12 +26,14 @@ export class CameraPipeline {
   private stream: MediaStream | null = null
   private rafId: number | null = null
   private sendTimerId: number | null = null
+  private adaptiveTimerId: number | null = null
   private captureCanvas: HTMLCanvasElement | null = null
   private captureCtx: CanvasRenderingContext2D | null = null
 
   private active = false
   private encoding = false
   private seq = 0
+  private lastSendStartMs = 0
 
   private latestHands: HandResult[] = []
   private latestExercise: ExerciseResult | null = null
@@ -141,6 +143,17 @@ export class CameraPipeline {
     }
   }
 
+  /**
+   * Called by the session whenever WS connects or a server response arrives.
+   * In 'adaptive' mode, schedules the next capture immediately once minIntervalMs
+   * has elapsed — eliminating fixed-interval quantization idle gaps.
+   */
+  notifyReadyToSend(): void {
+    if (!this.active) return
+    if (this.opts.getConfig().pacingMode !== 'adaptive') return
+    this.scheduleAdaptiveSend()
+  }
+
   private parseResolution(res: StreamConfig['resolution']): [number, number] {
     const [w, h] = res.split('x').map(Number)
     return [w, h]
@@ -193,17 +206,49 @@ export class CameraPipeline {
 
   private startSendLoop(): void {
     this.stopSendLoop()
-    const targetFps = this.opts.getConfig().targetFps
-    const intervalMs = Math.max(16, Math.round(1000 / targetFps))
-    this.sendTimerId = window.setInterval(() => {
-      void this.captureAndEmitFrame()
-    }, intervalMs)
+    const cfg = this.opts.getConfig()
+    if (cfg.pacingMode === 'adaptive') {
+      // Kick off immediately + lightweight 200ms safety watchdog in case video wasn't ready yet
+      this.scheduleAdaptiveSend()
+      this.sendTimerId = window.setInterval(() => {
+        this.scheduleAdaptiveSend()
+      }, 200)
+    } else {
+      // Legacy v0 fixed-interval cadence (kept for live A/B comparison)
+      const intervalMs = Math.max(16, Math.round(1000 / cfg.targetFps))
+      this.sendTimerId = window.setInterval(() => {
+        void this.captureAndEmitFrame()
+      }, intervalMs)
+    }
   }
 
   private stopSendLoop(): void {
     if (this.sendTimerId !== null) {
       clearInterval(this.sendTimerId)
       this.sendTimerId = null
+    }
+    if (this.adaptiveTimerId !== null) {
+      clearTimeout(this.adaptiveTimerId)
+      this.adaptiveTimerId = null
+    }
+  }
+
+  private scheduleAdaptiveSend(): void {
+    if (!this.active || this.encoding) return
+    if (this.adaptiveTimerId !== null) return
+
+    const cfg = this.opts.getConfig()
+    const minIntervalMs = Math.max(16, 1000 / cfg.targetFps)
+    const elapsed = performance.now() - this.lastSendStartMs
+    const waitMs = Math.max(0, minIntervalMs - elapsed)
+
+    if (waitMs <= 1) {
+      void this.captureAndEmitFrame()
+    } else {
+      this.adaptiveTimerId = window.setTimeout(() => {
+        this.adaptiveTimerId = null
+        void this.captureAndEmitFrame()
+      }, Math.ceil(waitMs))
     }
   }
 
@@ -223,6 +268,7 @@ export class CameraPipeline {
 
     const cfg = this.opts.getConfig()
     this.encoding = true
+    this.lastSendStartMs = performance.now()
     try {
       const w = this.captureCanvas.width
       const h = this.captureCanvas.height
@@ -249,6 +295,10 @@ export class CameraPipeline {
       this.opts.onSendPacket(packet, sendPerfMs)
     } finally {
       this.encoding = false
+      // If maxInFlight > 1 allows pipelining, schedule the next frame right away
+      if (this.active && this.opts.getConfig().pacingMode === 'adaptive') {
+        this.scheduleAdaptiveSend()
+      }
     }
   }
 }
