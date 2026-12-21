@@ -317,7 +317,7 @@ const dates = records.map((r) => String(r.startedAt || '').slice(0, 10)).filter(
 const md = [`# Báo cáo benchmark AI pipeline trên trình duyệt`, '',
   `Thời gian đo: ${dates[0]}${dates.at(-1) !== dates[0] ? ` – ${dates.at(-1)}` : ''} · Lập báo cáo: ${new Date().toISOString().slice(0, 10)} · Số lượt đo: ${records.length}`, ''];
 if (NAV) md.push('Cài đặt, chạy bench và đo lại: [HUONG_DAN.md](HUONG_DAN.md) · Định nghĩa chỉ số: [common/METRICS.md](common/METRICS.md) · ' +
-  'Tham chiếu: [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline), [Issue #4](https://github.com/acmi-hust/web-dev-tech/issues/4)', '');
+  'Tham chiếu: [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline), [Issue #3](https://github.com/acmi-hust/web-dev-tech/issues/3)', '');
 
 for (const option of options) {
   const recs = records.filter((r) => r.option === option);

@@ -2,7 +2,7 @@
 
 Thời gian đo: 2026-12-21 · Lập báo cáo: 2026-12-21 · Số lượt đo: 75
 
-Cài đặt, chạy bench và đo lại: [HUONG_DAN.md](HUONG_DAN.md) · Định nghĩa chỉ số: [common/METRICS.md](common/METRICS.md) · Tham chiếu: [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline), [Issue #4](https://github.com/acmi-hust/web-dev-tech/issues/4)
+Cài đặt, chạy bench và đo lại: [HUONG_DAN.md](HUONG_DAN.md) · Định nghĩa chỉ số: [common/METRICS.md](common/METRICS.md) · Tham chiếu: [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline), [Issue #3](https://github.com/acmi-hust/web-dev-tech/issues/3)
 
 ## Phương án `client-opencvjs`
 

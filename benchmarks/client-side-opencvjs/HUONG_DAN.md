@@ -5,7 +5,7 @@ Thư mục này hiện có **Client-side OpenCV.js**. Phần `common/` được 
 (Lightweight, Server-side) dùng lại, nhờ đó số liệu của 3 bên so sánh được với nhau.
 
 Kết quả đo: [README.md](README.md) (trang hiện khi mở thư mục này trên GitHub). Tham chiếu: [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline),
-[Issue #4](https://github.com/acmi-hust/web-dev-tech/issues/4).
+[Issue #3](https://github.com/acmi-hust/web-dev-tech/issues/3).
 
 Video mẫu (`common/videos/*.mp4`, khoảng 26 MB) không nằm trong repo. Lấy bộ video từ nhóm, hoặc tạo lại
 từ nguồn Wikimedia Commons theo `common/videos/SOURCES.md`, rồi đặt vào `common/videos/`.
