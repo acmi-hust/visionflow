@@ -77,6 +77,6 @@ python load_test.py --output results/load
 Dùng `--list` để xem các case. Video bài tập NHS dùng khi đo không được commit vì lý do bản quyền.
 
 ## Giới hạn
-- WebRTC trong benchmark là **loopback trên cùng máy** (vừa mã hóa vừa giải mã), nên đây là cận trên của tải. Cuộc gọi khác mạng đã được kiểm chứng ở phương án Server-side (Cloudflare TURN).
+- WebRTC trong benchmark là **loopback trên cùng máy** (vừa mã hóa vừa giải mã), nên đây là cận trên của tải. Chưa đo cuộc gọi giữa hai máy khác mạng.
 - Safari không có API đo CPU/RAM của trang. Trên Safari, các bộ đếm tổng đôi khi ngừng tăng giữa chừng; khi đó dùng `timeline` 1 Hz trong JSON (xem báo cáo).
 - Benchmark chỉ đo hiệu năng, không đánh giá độ chính xác lâm sàng hay việc đếm số lần tập.

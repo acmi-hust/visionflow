@@ -43,10 +43,10 @@
 | **End-to-end latency** (camera chụp → vẽ xong overlay) | **p50 48.7 / p95 55.3 ms**; 1 tay 32.6 / 43.3; khi gọi p95 70.6 | **p50 42–44 / p95 44–54 ms**; 1 tay 25 / 44; khi gọi khoảng 55 | Đo bằng `requestVideoFrameCallback.captureTime`, **không đi qua mạng**. Landmark đến bác sĩ cộng thêm độ trễ mạng một chiều |
 | **CPU / GPU** | CPU của tab: baseline **5.7%** → có AI **40–58%** (100% = 1 core). Delegate GPU (GPU tích hợp M2) **chậm hơn** delegate CPU (inference 44 vs 37 ms) | Safari không có API đo CPU. Delegate GPU (GPU tích hợp A18 Pro) **chậm hơn** delegate CPU (41 vs 31 ms, có lúc tụt 7–8 FPS) | Chọn **delegate CPU + Worker**. AI trên main thread làm UI giật (Mac: rAF 44.7 FPS so với 60, 8 long task / 438 ms) |
 | **Memory** | Tab: baseline **52 MB** → có AI **64–149 MB** | Không đo được trên Safari | Hai lần chụp Task Manager trong lúc đo cho 64 MB và 149 MB |
-| **Network bandwidth** | **Uplink cho AI: 0.** Landmark qua DataChannel: **20 KB/s** ở 15 FPS (439/439 gói). Video cuộc gọi khoảng 1.7 Mbps | **Uplink cho AI: 0.** DataChannel **20 KB/s** (448/448 gói). Video cuộc gọi 2.3 Mbps | Payload JSON; chuyển sang float32 nhị phân (như `VFR2` của Server-side) ước tính còn khoảng 4 KB/s |
+| **Network bandwidth** | **Uplink cho AI: 0.** Landmark qua DataChannel: **20 KB/s** ở 15 FPS (439/439 gói). Video cuộc gọi khoảng 1.7 Mbps | **Uplink cho AI: 0.** DataChannel **20 KB/s** (448/448 gói). Video cuộc gọi 2.3 Mbps | Payload JSON; chuyển sang float32 nhị phân ước tính còn khoảng 4 KB/s |
 | **Load time / bundle** | **≈ 17 MB** (wasm 9.1 + model 7.5 + JS 0.3). Lần đầu (giả lập): 8.2 s @ 20 Mbps, 18.1 s @ 9 Mbps, 101 s @ 1.6 Mbps | Lần đầu (tab Riêng tư): **Wi-Fi 3.6 s, 4G 4.9 s**. Reload: Wi-Fi 2.8 s, 4G 1.9 s. Lần chạy sau trong cùng trang: 0.1 s | Cần cache dài hạn hoặc Service Worker, và tải trước ở màn Pre-session Setup |
 | **Khả năng mở rộng** | Không tốn tài nguyên server cho AI | Như desktop | Server chỉ còn signaling/TURN; không giới hạn bởi CPU server |
-| **Ưu / nhược điểm** | Xem mục 7 | | |
+| **Ưu / nhược điểm** | Xem mục 6 | | |
 
 ## 5. Chi tiết thí nghiệm
 
@@ -99,23 +99,10 @@
 ### 5.4 Lưu ý về số liệu
 - **Lỗi bộ đếm trên Safari:** ở P2 lần 1, P5, P7, L4 các bộ đếm tổng bằng 0; ở P8 chỉ đếm được khoảng 30 s đầu, trong khi `timeline` 1 Hz (đếm trong cùng callback) vẫn đủ. Với các lần này, FPS lấy từ `timeline`. Kết luận dựa trên P2 (đủ số liệu) và timeline P8.
 - **Long task trên Safari:** Safari không hỗ trợ `PerformanceObserver` loại `longtask`, nên chỉ số long task chỉ có trên Chrome.
-- **E2E** tính từ lúc camera chụp đến lúc vẽ xong overlay trên máy bệnh nhân. Số E2E WebRTC của Server-side đo bằng `ping RTT + server AI`, nên hai cách đo không hoàn toàn tương đương.
+- **E2E** tính từ lúc camera chụp đến lúc vẽ xong overlay trên máy bệnh nhân, chưa gồm độ trễ mạng tới máy bác sĩ.
 - **WebRTC loopback** (M7/P7): máy vừa mã hóa vừa giải mã, nên đây là cận trên của tải phía bệnh nhân.
 
-## 6. So sánh với Server-side (Issue #4) trên iPhone
-
-| | Client-side Lightweight | Server-side (WebRTC `v6.3`) |
-|---|---|---|
-| AI FPS, 2 tay | **15.0** | 10.6–12.3 |
-| AI FPS, 1 tay | **15.0** | 11.8 |
-| E2E | **p50 42–44 / p95 44–54 ms** (capture→overlay) | avg 61–76 / p95 71–146 ms (ping+AI) |
-| Uplink cho AI | **0** | 50–100 KB/s |
-| Tải server mỗi bệnh nhân | **0** | khoảng 18–31% của 1 core, khoảng 56 MB |
-| Skeleton Only (BRD §4.2) | ✅ ảnh không rời thiết bị | ❌ phải gửi ảnh thô |
-| Lần tải đầu | ⚠️ khoảng 17 MB | Nhẹ |
-| Phụ thuộc thiết bị | ⚠️ Có | Không (client nhẹ) |
-
-## 7. Ưu / nhược điểm
+## 6. Ưu / nhược điểm
 
 **Ưu điểm**
 - Đạt **15 AI FPS với 2 tay** trên cả laptop và iPhone, kể cả khi đang gọi WebRTC; ổn định 5 phút trên iPhone mà không nóng máy.
@@ -130,9 +117,8 @@
 - Delegate GPU (WebGL) không nhanh hơn delegate CPU trên cả 2 thiết bị; nhận 2 tay làm inference chậm khoảng 1.4–1.5 lần so với 1 tay.
 - Không đo được CPU/RAM trên Safari.
 
-## 8. Kết luận và khuyến nghị
+## 7. Kết luận và khuyến nghị
 
-1. **Client-side Lightweight đạt mọi tiêu chí đặt trước trên Desktop và iPhone.** Theo điều kiện nêu ở Issue #4 (client-side đạt ≥ 10 AI FPS ổn định trên mobile), đề xuất **chọn Client-side Lightweight làm kiến trúc chính**.
+1. **Client-side Lightweight đạt mọi tiêu chí đặt trước trên Desktop và iPhone**, trong đó có ≥ 10 AI FPS ổn định trên mobile. Đề xuất **chọn Client-side Lightweight làm kiến trúc chính**.
 2. **Cấu hình đề xuất:** Web Worker + delegate CPU (WASM), xử lý 640×360 @ 15 FPS, `numHands: 2` và chọn tay tập (Left/Right, theo bài tập được giao) qua nhãn handedness; DataChannel chỉ gửi landmark của tay tập.
-3. **Server-side (`v6.3`) giữ làm dự phòng** cho thiết bị không đạt ≥ 10 AI FPS. Nên thêm bước tự kiểm tra FPS ở màn Pre-session Setup để chọn chế độ.
-4. **Việc cho tuần sau:** cache/tải trước model; đổi payload landmark sang nhị phân; tái sử dụng One-Euro smoothing và bộ đếm góc 3D (Issue #4) bên trong worker; đo thêm trên Android hoặc máy yếu.
+3. **Cần phương án dự phòng** cho thiết bị không đạt ≥ 10 AI FPS. Nên thêm bước tự kiểm tra FPS ở màn Pre-session Setup để chọn chế độ.
