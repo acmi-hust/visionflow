@@ -30,6 +30,7 @@ const INCLUDE_SMOKE = args.includes('--include-smoke');
 const INCLUDE_SIM = args.includes('--include-simulated');
 const NO_SCREENS = args.includes('--no-screens');   // bỏ Phụ lục B (bản đưa lên repo không kèm ảnh)
 const NO_CSV = args.includes('--no-csv');
+const NAV = args.includes('--nav');   // bản README trên repo: thêm dòng dẫn tới hướng dẫn chạy và tài liệu
 const PRIMARY_ARG = opt('--primary', null);
 const SIMULATED = /gia-lap|simulated/i;
 
@@ -315,6 +316,8 @@ const options = [...new Set(records.map((r) => r.option))];
 const dates = records.map((r) => String(r.startedAt || '').slice(0, 10)).filter(Boolean).sort();
 const md = [`# Báo cáo benchmark AI pipeline trên trình duyệt`, '',
   `Thời gian đo: ${dates[0]}${dates.at(-1) !== dates[0] ? ` – ${dates.at(-1)}` : ''} · Lập báo cáo: ${new Date().toISOString().slice(0, 10)} · Số lượt đo: ${records.length}`, ''];
+if (NAV) md.push('Cài đặt, chạy bench và đo lại: [HUONG_DAN.md](HUONG_DAN.md) · Định nghĩa chỉ số: [common/METRICS.md](common/METRICS.md) · ' +
+  'Tham chiếu: [BRD v1.2 §4.2](../../docs/project-14/BRD.md#42-ai-pipeline), [Issue #4](https://github.com/acmi-hust/web-dev-tech/issues/4)', '');
 
 for (const option of options) {
   const recs = records.filter((r) => r.option === option);

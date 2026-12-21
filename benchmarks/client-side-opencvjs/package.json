@@ -11,7 +11,7 @@
     "bench:quick": "node tools/run-bench.mjs --plan quick",
     "bench": "node tools/run-bench.mjs --plan full",
     "report": "node common/report.mjs",
-    "report:repo": "node common/report.mjs --out BENCHMARK_REPORT.md --no-screens --no-csv"
+    "report:repo": "node common/report.mjs --out README.md --nav --no-screens --no-csv"
   },
   "devDependencies": {
     "@mediapipe/tasks-vision": "^1.4.0",

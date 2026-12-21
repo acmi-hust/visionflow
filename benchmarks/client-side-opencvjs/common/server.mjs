@@ -13,7 +13,7 @@
 //   -> ghi results/<thiết-bị>/<phiên>.jsonl
 // - GET  /api/videos  : danh sách video mẫu trong common/videos/
 //
-// Điện thoại cần HTTPS để mở camera: xem README (cloudflared tunnel hoặc
+// Điện thoại cần HTTPS để mở camera: xem HUONG_DAN.md (cloudflared tunnel hoặc
 // Chrome Android "Port forwarding"). --https dùng chứng chỉ tự ký (sẽ có cảnh báo).
 import http from 'node:http';
 import https from 'node:https';
