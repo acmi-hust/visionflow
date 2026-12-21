@@ -1,0 +1,10 @@
+vendor/
+models/
+*.task
+__pycache__/
+.venv/
+results/**/landmarks_*.json
+results/**/resources_*.json
+*.mov
+*.mp4
+.DS_Store

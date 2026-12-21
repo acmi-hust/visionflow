@@ -1,0 +1,3 @@
+// Classic worker + dynamic module import: keeps importScripts available for WASM loaders.
+const modules=import('./processing.js');let process,ai;
+self.onmessage=async({data:m})=>{try{const {initAI,makeProcessor,assetEntries}=await modules;if(m.type==='init'){if(m.base)globalThis.MP_BASE=m.base;if(m.model)globalThis.MP_MODEL=m.model;ai=m.ai?await initAI(m.delegate,m.numHands):null;process=makeProcessor(m.w,m.h,m.filter,ai,{targetHand:m.targetHand,mirrored:m.mirrored});self.postMessage({type:'ready',resources:assetEntries()});}else if(m.type==='frame'){const r=process(m.bitmap,m.ts);self.postMessage({type:'result',...r},[r.bitmap]);}}catch(e){self.postMessage({type:'error',error:String(e.stack||e)});}};
