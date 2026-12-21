@@ -1,0 +1,23 @@
+{
+  "name": "hand-ai-benchmark",
+  "version": "1.0.0",
+  "description": "Benchmark 3 phương án AI Processing (BRD v1.2 mục 4.2)",
+  "scripts": {
+    "setup": "node common/setup-assets.mjs",
+    "serve": "node common/server.mjs",
+    "test:unit": "node --test tests/*.test.mjs",
+    "test:smoke": "node tools/run-bench.mjs --plan smoke",
+    "test": "node --test tests/*.test.mjs && node tools/run-bench.mjs --plan smoke",
+    "bench:quick": "node tools/run-bench.mjs --plan quick",
+    "bench": "node tools/run-bench.mjs --plan full",
+    "report": "node common/report.mjs",
+    "report:repo": "node common/report.mjs --out BENCHMARK_REPORT.md --no-screens --no-csv"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-vision": "^1.4.0",
+    "@techstark/opencv-js": "^4.10.0-release.1",
+    "puppeteer-core": "^26.3.0"
+  },
+  "private": true,
+  "type": "module"
+}

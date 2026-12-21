@@ -1,0 +1,8 @@
+node_modules/
+vendor/
+results/
+.cert/
+common/videos/_*
+results_*/
+BENCH_THU_CONG.md
+common/videos/*.mp4
