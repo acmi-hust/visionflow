@@ -12,5 +12,14 @@ export type SkeletonJob = { sessionId: string }
 export const VIDEO_QUEUE = 'video-transcode'
 export const SKELETON_QUEUE = 'skeleton-processing'
 
-export const videoQueue = new Queue<VideoJob>(VIDEO_QUEUE, { connection: redis })
-export const skeletonQueue = new Queue<SkeletonJob>(SKELETON_QUEUE, { connection: redis })
+let videoQueue: Queue<VideoJob> | undefined
+let skeletonQueue: Queue<SkeletonJob> | undefined
+
+/** Created lazily so importing queue names or API routers in unit tests does not connect to Redis. */
+export function getVideoQueue() {
+  return (videoQueue ??= new Queue<VideoJob>(VIDEO_QUEUE, { connection: redis }))
+}
+
+export function getSkeletonQueue() {
+  return (skeletonQueue ??= new Queue<SkeletonJob>(SKELETON_QUEUE, { connection: redis }))
+}

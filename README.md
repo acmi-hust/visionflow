@@ -67,16 +67,18 @@ export const exercisesContract = {
 
 ```ts
 import { exercises } from '../../db/collections'
-import { os } from '../../orpc'
+import { authedOs, requireRole } from '../../orpc'
 
 export const exercisesRouter = {
-  list: os.exercises.list.handler(async () => {
+  list: authedOs.exercises.list.use(requireRole('doctor')).handler(async () => {
     const docs = await exercises.find({ doctorId: null }).toArray()
     // MongoDB dùng ObjectId, API dùng string.
     return docs.map(({ _id, ...doc }) => ({ ...doc, id: _id.toHexString(), doctorId: null }))
   }),
 }
 ```
+
+Endpoint cần đăng nhập dùng `authedOs` (handler nhận `({ context })` có sẵn `context.user` và hỗ trợ `requireRole(...)` để phân quyền/chống IDOR; #9 nối session thật). Endpoint công khai (như `health`, `auth.login`) dùng `os`.
 
 **3. Giao diện** – `apps/web/src/modules/exercises/ExercisesPage.vue`: gọi API như gọi hàm.
 
