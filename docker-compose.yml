@@ -1,0 +1,34 @@
+# Local development only: databases run in Docker, the apps run with `npm run dev`.
+name: visionflow
+
+services:
+  mongodb:
+    image: mongo:8
+    ports:
+      # 127.0.0.1 = reachable only from this machine. 27018 avoids clashing with another local MongoDB.
+      - '127.0.0.1:27018:27017'
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping")']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    # BullMQ keeps jobs in Redis, so Redis must never evict keys to free memory.
+    command: redis-server --maxmemory-policy noeviction
+    ports:
+      - '127.0.0.1:6380:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mongodb-data:
+  redis-data:
