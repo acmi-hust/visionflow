@@ -117,6 +117,14 @@ export const router = createRouter({
       meta: { roles: ['patient'], title: 'Dữ liệu & quyền riêng tư' },
     },
 
+    // Progress analytics (BRD §3, §7 Dashboard & Analytics). Temporary page.
+    {
+      path: '/analytics',
+      name: 'analytics',
+      component: placeholder,
+      meta: { roles: ['doctor'], title: 'Phân tích' },
+    },
+
     // Temporary page so the menu matches the mockup. Session History comes in week 4.
     {
       path: '/history',

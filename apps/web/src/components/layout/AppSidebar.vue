@@ -15,6 +15,8 @@ defineEmits<{ logout: [] }>()
     <BrandMark class="px-2" />
     <nav aria-label="Menu chính" class="mt-8 flex-1 overflow-y-auto">
       <NavLinks :items="items" />
+      <!-- Divider under the main menu, as in the mockup. -->
+      <hr class="mx-3 mt-4 border-sidebar-border" />
     </nav>
     <div class="border-t border-sidebar-border pt-3">
       <UserCard :user="user" @logout="$emit('logout')" />

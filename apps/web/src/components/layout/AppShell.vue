@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
-import { NAV_BY_ROLE } from '../../config/navigation'
+import { NAV_BY_ROLE, PAGE_DESCRIPTION } from '../../config/navigation'
 import { useAuthStore } from '../../stores/auth'
 import AppBottomNav from './AppBottomNav.vue'
 import AppDrawer from './AppDrawer.vue'
@@ -18,6 +18,13 @@ const router = useRouter()
 
 const items = computed(() => (auth.role ? NAV_BY_ROLE[auth.role] : []))
 const drawerOpen = ref(false)
+
+const description = computed(() => (typeof route.name === 'string' ? PAGE_DESCRIPTION[route.name] : undefined))
+/** Breadcrumb parent: the menu item a sub-page belongs to (route meta `nav`). */
+const parent = computed(() => {
+  const item = items.value.find((entry) => entry.to === route.meta.nav)
+  return item ? { label: item.label, to: item.to } : undefined
+})
 
 // Close the drawer when a menu item opens another page.
 watch(() => route.fullPath, () => (drawerOpen.value = false))
@@ -41,7 +48,14 @@ async function logout() {
     <div class="flex min-w-0 flex-1 flex-col">
       <div class="sticky top-0 z-20">
         <OfflineBanner />
-        <AppTopbar :title="route.meta.title ?? 'VisionFlow'" :user="auth.user" @open-menu="drawerOpen = true" />
+        <AppTopbar
+          :title="route.meta.title ?? 'VisionFlow'"
+          :description="description"
+          :parent="parent"
+          :user="auth.user"
+          @open-menu="drawerOpen = true"
+          @logout="logout"
+        />
       </div>
       <!-- Bottom padding keeps content clear of the bottom tab bar on mobile. -->
       <main
