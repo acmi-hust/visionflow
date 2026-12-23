@@ -7,6 +7,10 @@ import AppBottomNav from './AppBottomNav.vue'
 import AppDrawer from './AppDrawer.vue'
 import AppSidebar from './AppSidebar.vue'
 import AppTopbar from './AppTopbar.vue'
+import OfflineBanner from './OfflineBanner.vue'
+
+/** focus: camera screens (Pre-session, Live Studio). No bottom bar on mobile, so a stray tap cannot leave the session. */
+const props = withDefaults(defineProps<{ focus?: boolean }>(), { focus: false })
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -28,21 +32,27 @@ async function logout() {
 <!--
   Layout of every logged-in page.
   Desktop (lg, 1024px and up): sidebar on the left.
-  Mobile and tablet: top bar with a menu button, and a bottom tab bar.
+  Mobile and tablet: top bar with a menu button, and a bottom tab bar (hidden in focus mode).
 -->
 <template>
   <div v-if="auth.user" class="min-h-dvh lg:flex">
     <AppSidebar class="hidden lg:flex" :items="items" :user="auth.user" @logout="logout" />
 
     <div class="flex min-w-0 flex-1 flex-col">
-      <AppTopbar :title="route.meta.title ?? 'VisionFlow'" :user="auth.user" @open-menu="drawerOpen = true" />
+      <div class="sticky top-0 z-20">
+        <OfflineBanner />
+        <AppTopbar :title="route.meta.title ?? 'VisionFlow'" :user="auth.user" @open-menu="drawerOpen = true" />
+      </div>
       <!-- Bottom padding keeps content clear of the bottom tab bar on mobile. -->
-      <main class="w-full max-w-7xl flex-1 px-4 pt-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pb-8">
+      <main
+        class="w-full max-w-7xl flex-1 px-4 pt-5 sm:px-6 lg:px-8 lg:pb-8"
+        :class="props.focus ? 'pb-[calc(1.25rem+env(safe-area-inset-bottom))]' : 'pb-[calc(5rem+env(safe-area-inset-bottom))]'"
+      >
         <RouterView />
       </main>
     </div>
 
-    <AppBottomNav class="lg:hidden" :items="items" @more="drawerOpen = true" />
+    <AppBottomNav v-if="!props.focus" class="lg:hidden" :items="items" @more="drawerOpen = true" />
     <AppDrawer v-model:open="drawerOpen" :items="items" :user="auth.user" @logout="logout" />
   </div>
 </template>

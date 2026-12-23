@@ -16,7 +16,7 @@ const layout = computed(() => (route.matched.length ? (route.meta.layout ?? 'app
 </script>
 
 <template>
-  <AppShell v-if="layout === 'app'" />
+  <AppShell v-if="layout === 'app' || layout === 'focus'" :focus="layout === 'focus'" />
   <AuthLayout v-else-if="layout === 'auth'" />
   <RouterView v-else-if="layout === 'blank'" />
   <component :is="DevRoleSwitcher" v-if="DevRoleSwitcher" />

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { UserRole } from '@visionflow/shared'
-import { useRouter } from 'vue-router'
-import { ROLE_LABEL } from '../../config/navigation'
+import { useRoute, useRouter } from 'vue-router'
+import { HOME_BY_ROLE, ROLE_LABEL } from '../../config/navigation'
 import { useAuthStore } from '../../stores/auth'
 
 /*
@@ -10,6 +10,7 @@ import { useAuthStore } from '../../stores/auth'
  */
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 const roles: UserRole[] = ['doctor', 'patient', 'admin']
 
 async function onChange(event: Event) {
@@ -19,14 +20,15 @@ async function onChange(event: Event) {
     await router.push({ name: 'login' })
   } else {
     await auth.devLoginAs(value as UserRole)
-    await router.push({ name: 'home' })
+    await router.push({ name: HOME_BY_ROLE[value as UserRole] })
   }
 }
 </script>
 
 <template>
   <label
-    class="fixed right-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 rounded-lg border border-dashed border-warning bg-surface/95 px-2 py-1 text-xs text-warning shadow-card lg:bottom-3"
+    class="fixed right-3 z-30 flex items-center gap-2 rounded-lg border border-dashed border-warning bg-surface/95 px-2 py-1 text-xs text-warning shadow-card lg:bottom-3"
+    :class="route.meta.layout === 'focus' || route.meta.public ? 'bottom-3' : 'bottom-[calc(5rem+env(safe-area-inset-bottom))]'"
   >
     DEV
     <select class="rounded border border-line bg-surface px-1 py-0.5 text-ink" :value="auth.role ?? 'logout'" @change="onChange">

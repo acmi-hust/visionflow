@@ -10,7 +10,7 @@ defineEmits<{ openMenu: [] }>()
 </script>
 
 <template>
-  <header class="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur">
+  <header class="border-b border-line bg-surface/95 backdrop-blur">
     <div class="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
       <!-- Mobile: menu button and logo. Desktop has the sidebar instead. -->
       <button
