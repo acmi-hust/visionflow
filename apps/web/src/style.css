@@ -1,3 +1,81 @@
 @import 'tailwindcss';
 
-/* Issue #11: add the VisionFlow colors and fonts here with @theme. */
+/*
+ * VisionFlow design tokens, taken from the BRD mockup (docs/project-14/.../VisionFlow_Mockup.png).
+ * Each token becomes a Tailwind class: --color-brand-600 → bg-brand-600, text-brand-600, ...
+ * Use these names instead of raw Tailwind colors so the whole app changes from one place.
+ */
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Teal green: active menu item, primary buttons, progress bars */
+  --color-brand-50: #ecfdf6;
+  --color-brand-100: #d1f7e7;
+  --color-brand-200: #a6edd3;
+  --color-brand-300: #6ddcba;
+  --color-brand-400: #34c39c;
+  --color-brand-500: #14a985;
+  --color-brand-600: #0b8a6d;
+  --color-brand-700: #0b6e59;
+  --color-brand-800: #0d5748;
+  --color-brand-900: #0d483d;
+
+  /* Dark navy sidebar */
+  --color-sidebar: #0f2133;
+  --color-sidebar-hover: #1a3249;
+  --color-sidebar-border: #233a52;
+  --color-sidebar-text: #b9c6d3;
+
+  /* Page and text */
+  --color-canvas: #f3f6f8; /* page background */
+  --color-surface: #ffffff; /* cards */
+  --color-line: #e2e8ee; /* borders */
+  --color-ink: #0f1d2b; /* main text */
+  --color-muted: #5d6c7b; /* secondary text */
+
+  /* Status */
+  --color-success: #12965f;
+  --color-warning: #b7791f;
+  --color-danger: #d63b3b;
+  --color-danger-soft: #fdecec;
+
+  --radius-card: 0.875rem;
+  --shadow-card: 0 1px 2px rgb(15 29 43 / 0.04), 0 1px 3px rgb(15 29 43 / 0.06);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+
+  /* Visible focus for keyboard users, never for mouse clicks */
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-500;
+  }
+}
+
+/* Reusable classes. @utility (not plain CSS) lets them be combined and used with @apply. */
+@utility card {
+  @apply rounded-card border border-line bg-surface shadow-card;
+}
+
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+}
+
+@utility btn-primary {
+  @apply btn bg-brand-600 text-white hover:bg-brand-700;
+}
+
+@utility btn-secondary {
+  @apply btn border border-line bg-surface text-ink hover:bg-canvas;
+}
+
+@utility btn-danger {
+  @apply btn bg-danger text-white hover:brightness-95;
+}

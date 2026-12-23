@@ -13,6 +13,7 @@
     "@orpc/client": "^1.17.4",
     "@orpc/contract": "^1.17.4",
     "@visionflow/shared": "^0.1.0",
+    "lucide-vue-next": "^1.0.0",
     "pinia": "^4.1.1",
     "vue": "^3.5.48",
     "vue-router": "^5.7.6"
