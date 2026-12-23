@@ -1,12 +1,26 @@
 import type { UserRole } from '@visionflow/shared'
-import { ClipboardList, Dumbbell, History, LayoutDashboard, UserCog, Users } from 'lucide-vue-next'
+import {
+  ClipboardList,
+  Dumbbell,
+  History,
+  LayoutDashboard,
+  ShieldCheck,
+  UserCog,
+  Users,
+} from 'lucide-vue-next'
 import type { Component } from 'vue'
+import type { RouteLocationNormalizedLoaded } from 'vue-router'
 
 export type NavItem = {
   label: string
   /** Route name, see router.ts. */
   to: string
   icon: Component
+}
+
+/** Active on its own page and on its sub-pages (route meta `nav`). */
+export function isNavActive(item: NavItem, route: RouteLocationNormalizedLoaded): boolean {
+  return route.name === item.to || route.meta.nav === item.to
 }
 
 /**
@@ -24,6 +38,8 @@ export const NAV_BY_ROLE: Record<UserRole, NavItem[]> = {
   patient: [
     { label: 'Bài tập của tôi', to: 'my-exercises', icon: ClipboardList },
     { label: 'Lịch sử tập', to: 'session-history', icon: History },
+    // BRD §3.5: the patient manages consents and can delete their session data.
+    { label: 'Quyền riêng tư', to: 'privacy', icon: ShieldCheck },
   ],
   admin: [{ label: 'Quản trị', to: 'admin', icon: UserCog }],
 }

@@ -10,14 +10,23 @@ declare module 'vue-router' {
     public?: boolean
     /** Only these roles may open the page. Omitted = every logged-in role. */
     roles?: UserRole[]
-    /** app = sidebar/bottom bar (default), auth = centered card, blank = page only. */
-    layout?: 'app' | 'auth' | 'blank'
+    /**
+     * app = sidebar + bottom bar (default); focus = same without the mobile bottom bar, for
+     * camera screens where a stray tap must not leave the session (pages opt in, e.g. #16);
+     * auth = centered card; blank = page only.
+     */
+    layout?: 'app' | 'focus' | 'auth' | 'blank'
+    /** Menu item to highlight on a sub-page, e.g. a patient's detail page → "patients". */
+    nav?: string
     /** Page title in the top bar and the browser tab. */
     title?: string
   }
 }
 
 const placeholder = () => import('./modules/shell/PlaceholderPage.vue')
+
+/** A MongoDB id in a URL: 24 hex characters. */
+const ID = '[0-9a-f]{24}'
 
 /** `() => import(...)` downloads a page only when the user opens it. */
 export const router = createRouter({
@@ -31,16 +40,13 @@ export const router = createRouter({
       meta: { public: true, layout: 'auth', title: 'Đăng nhập' },
     },
     {
-      path: '/status',
+      path: '/',
       name: 'status',
       component: () => import('./modules/health/HealthPage.vue'),
       meta: { public: true, layout: 'blank', title: 'Trạng thái hệ thống' },
     },
 
-    // "/" sends each role to its own home page (see the guard below).
-    { path: '/', name: 'home', component: placeholder },
-
-    // Admin (#9)
+    // Admin Dashboard (#9)
     {
       path: '/admin',
       name: 'admin',
@@ -48,7 +54,7 @@ export const router = createRouter({
       meta: { roles: ['admin'], title: 'Quản trị' },
     },
 
-    // Doctor (#12, #13)
+    // Doctor Dashboard and patients (#12)
     {
       path: '/dashboard',
       name: 'doctor-dashboard',
@@ -62,33 +68,61 @@ export const router = createRouter({
       meta: { roles: ['doctor'], title: 'Bệnh nhân' },
     },
     {
+      // (${ID}) = 24 hex characters, so a malformed id shows "not found" instead of calling the API.
+      path: `/patients/:patientId(${ID})`,
+      name: 'patient-detail',
+      component: placeholder,
+      meta: { roles: ['doctor'], title: 'Hồ sơ bệnh nhân', nav: 'patients' },
+    },
+
+    // Exercise Library, Exercise Builder and Patient Dashboard (#13)
+    {
       path: '/exercises',
       name: 'exercises',
       component: () => import('./modules/exercises/ExercisesPage.vue'),
       meta: { roles: ['doctor'], title: 'Bài tập' },
     },
-
-    // Patient (#13)
     {
-      path: '/my-exercises',
+      path: '/exercises/new',
+      name: 'exercise-create',
+      component: placeholder,
+      meta: { roles: ['doctor'], title: 'Tạo bài tập', nav: 'exercises' },
+    },
+    {
+      path: `/exercises/:exerciseId(${ID})/edit`,
+      name: 'exercise-edit',
+      component: placeholder,
+      meta: { roles: ['doctor'], title: 'Sửa bài tập', nav: 'exercises' },
+    },
+    {
+      path: '/assignments',
       name: 'my-exercises',
       component: () => import('./modules/assignments/AssignmentsPage.vue'),
       meta: { roles: ['patient'], title: 'Bài tập của tôi' },
     },
 
-    // Doctor and patient
+    // Pre-session Setup and Live Studio (#16 decides the final routes)
+    {
+      path: '/sessions',
+      name: 'session',
+      component: () => import('./modules/sessions/SessionsPage.vue'),
+      meta: { title: 'Phiên tập' },
+    },
+
+    // Privacy & personal data (BRD §3.5): consents and deleting session data. Temporary page.
+    {
+      path: '/privacy',
+      name: 'privacy',
+      component: placeholder,
+      meta: { roles: ['patient'], title: 'Dữ liệu & quyền riêng tư' },
+    },
+
+    // Temporary page so the menu matches the mockup. Session History comes in week 4.
     {
       path: '/history',
       name: 'session-history',
       component: placeholder,
       meta: { roles: ['doctor', 'patient'], title: 'Lịch sử phiên tập' },
-    },
-    {
-      // #16: pre-session setup, then Live Studio.
-      path: '/sessions',
-      name: 'session',
-      component: () => import('./modules/sessions/SessionsPage.vue'),
-      meta: { roles: ['doctor', 'patient'], title: 'Phiên tập' },
     },
 
     // Errors
@@ -121,7 +155,6 @@ router.beforeEach(async (to) => {
   if (to.meta.public) return true
 
   if (!user) return { name: 'login', query: { redirect: to.fullPath } }
-  if (to.name === 'home') return homeFor(user.role)
   if (to.meta.roles && !to.meta.roles.includes(user.role)) return { name: 'forbidden' }
   return true
 })

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Ellipsis } from 'lucide-vue-next'
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
-import { MOBILE_TAB_COUNT, type NavItem } from '../../config/navigation'
+import { RouterLink, useRoute } from 'vue-router'
+import { isNavActive, MOBILE_TAB_COUNT, type NavItem } from '../../config/navigation'
 
 const props = defineProps<{ items: NavItem[] }>()
 defineEmits<{ more: [] }>()
+const route = useRoute()
 
 /** With more items than tabs, the last tab becomes "Thêm" and opens the drawer. */
 const hasMore = computed(() => props.items.length > MOBILE_TAB_COUNT)
@@ -20,12 +21,12 @@ const tabs = computed(() => (hasMore.value ? props.items.slice(0, MOBILE_TAB_COU
   >
     <ul class="mx-auto flex max-w-lg">
       <li v-for="item in tabs" :key="item.to" class="flex-1">
-        <RouterLink v-slot="{ href, navigate, isActive }" :to="{ name: item.to }" custom>
+        <RouterLink v-slot="{ href, navigate }" :to="{ name: item.to }" custom>
           <a
             :href="href"
-            :aria-current="isActive ? 'page' : undefined"
+            :aria-current="isNavActive(item, route) ? 'page' : undefined"
             class="flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium"
-            :class="isActive ? 'text-brand-600' : 'text-muted'"
+            :class="isNavActive(item, route) ? 'text-brand-600' : 'text-muted'"
             @click="navigate"
           >
             <component :is="item.icon" class="size-6" aria-hidden="true" />
