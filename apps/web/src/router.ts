@@ -58,7 +58,7 @@ export const router = createRouter({
     {
       path: '/dashboard',
       name: 'doctor-dashboard',
-      component: placeholder,
+      component: () => import('./modules/patients/DoctorDashboardPage.vue'),
       meta: { roles: ['doctor'], title: 'Tổng quan' },
     },
     {
@@ -71,7 +71,7 @@ export const router = createRouter({
       // (${ID}) = 24 hex characters, so a malformed id shows "not found" instead of calling the API.
       path: `/patients/:patientId(${ID})`,
       name: 'patient-detail',
-      component: placeholder,
+      component: () => import('./modules/patients/PatientDetailPage.vue'),
       meta: { roles: ['doctor'], title: 'Hồ sơ bệnh nhân', nav: 'patients' },
     },
 
