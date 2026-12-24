@@ -1,7 +1,7 @@
 import { AwsClient } from 'aws4fetch'
 import { z } from 'zod'
 
-// Issue #10: bucket + CORS (PUT, GET, Content-Type). Env is optional, video endpoints need it.
+// R2 env is optional, video endpoints return SERVICE_UNAVAILABLE without it
 
 const r2EnvSchema = z.object({
   R2_ENDPOINT: z.url(),

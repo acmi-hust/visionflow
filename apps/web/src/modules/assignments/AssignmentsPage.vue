@@ -18,7 +18,6 @@ const active = computed(() => assignments.data.value?.filter((item) => item.stat
 const onVideoError = reloadOnVideoError(assignments.reload)
 const completed = computed(() => assignments.data.value?.filter((item) => item.status === 'completed') ?? [])
 
-// session page is #16
 function sessionLink(assignment: MyAssignment) {
   return { name: 'session', query: { assignmentId: assignment.id } }
 }
