@@ -1,4 +1,4 @@
-import type { Assignment, ExerciseType, Hand } from '@visionflow/shared'
+import type { Assignment, Exercise, ExerciseType, Hand } from '@visionflow/shared'
 
 const dateFormat = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 const dateTimeFormat = new Intl.DateTimeFormat('vi-VN', {
@@ -25,6 +25,24 @@ export function formatPercent(rate: number | null): string {
 export const EXERCISE_TYPE_LABEL: Record<ExerciseType, string> = {
   hand_open_close: 'Mở – nắm bàn tay',
   thumb_opposition: 'Chạm ngón cái',
+}
+
+export const EXERCISE_TYPE_HINT: Record<ExerciseType, string> = {
+  hand_open_close: 'Nắm và mở bàn tay theo chu kỳ. AI đánh giá độ mở của các ngón tay.',
+  thumb_opposition: 'Chạm đầu ngón cái lần lượt vào đầu ngón trỏ, giữa, áp út, út. AI kiểm tra khoảng cách và thứ tự ngón.',
+}
+
+type VideoStatus = NonNullable<Exercise['referenceVideo']>['status']
+
+export const VIDEO_STATUS_LABEL: Record<VideoStatus, string> = {
+  processing: 'Đang xử lý video',
+  ready: 'Video sẵn sàng',
+  failed: 'Xử lý video lỗi',
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`
 }
 
 export const HAND_LABEL: Record<Hand, string> = {

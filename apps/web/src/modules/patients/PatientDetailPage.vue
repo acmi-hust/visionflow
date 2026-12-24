@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ArrowLeft, CalendarCheck, ClipboardList, Dumbbell, Gauge, History, Pencil } from 'lucide-vue-next'
+import type { PatientAssignment } from '@visionflow/shared'
+import { ArrowLeft, Ban, CalendarCheck, ClipboardList, Dumbbell, Gauge, History, Pencil, Send, SlidersHorizontal } from 'lucide-vue-next'
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import ErrorState from '../../components/ui/ErrorState.vue'
 import LoadingState from '../../components/ui/LoadingState.vue'
@@ -18,6 +20,8 @@ import {
 import { initials } from '../../lib/initials'
 import { orpc } from '../../lib/orpc'
 import { useAsyncData } from '../../lib/useAsyncData'
+import EditAssignmentDialog from '../assignments/components/EditAssignmentDialog.vue'
+import AssignExerciseDialog from '../exercises/components/AssignExerciseDialog.vue'
 
 // Issue #12: one patient's profile, progress and assigned exercises.
 const route = useRoute()
@@ -49,6 +53,38 @@ async function saveName() {
     saveError.value = apiErrorMessage(error)
   } finally {
     saving.value = false
+  }
+}
+
+const assignOpen = ref(false)
+
+const selected = ref<PatientAssignment | null>(null)
+const editOpen = ref(false)
+function startEdit(assignment: PatientAssignment) {
+  selected.value = assignment
+  editOpen.value = true
+}
+
+const cancelOpen = ref(false)
+const cancelBusy = ref(false)
+const cancelError = ref('')
+function startCancel(assignment: PatientAssignment) {
+  selected.value = assignment
+  cancelError.value = ''
+  cancelOpen.value = true
+}
+async function confirmCancel() {
+  if (!selected.value) return
+  cancelBusy.value = true
+  cancelError.value = ''
+  try {
+    await orpc.assignments.cancel({ id: selected.value.id })
+    cancelOpen.value = false
+    await patient.reload()
+  } catch (error) {
+    cancelError.value = apiErrorMessage(error)
+  } finally {
+    cancelBusy.value = false
   }
 }
 
@@ -129,14 +165,21 @@ const STATUS_CLASS = {
     </section>
 
     <section class="card mt-4">
-      <h2 class="px-5 pt-4 pb-2 font-semibold text-ink">Bài tập đã giao</h2>
+      <div class="flex items-center justify-between gap-3 px-5 pt-4 pb-2">
+        <h2 class="font-semibold text-ink">Bài tập đã giao</h2>
+        <button v-if="patient.data.value.assignments.length" type="button" class="btn-secondary" @click="assignOpen = true">
+          <Send class="size-4" aria-hidden="true" /> Giao bài tập
+        </button>
+      </div>
       <EmptyState
         v-if="patient.data.value.assignments.length === 0"
         :icon="Dumbbell"
         title="Chưa giao bài tập nào"
-        description="Chọn một bài trong thư viện bài tập để giao cho bệnh nhân này."
+        description="Chọn một bài tập mặc định hoặc bài bạn đã tạo để giao cho bệnh nhân này."
       >
-        <RouterLink :to="{ name: 'exercises' }" class="btn-primary">Mở thư viện bài tập</RouterLink>
+        <button type="button" class="btn-primary" @click="assignOpen = true">
+          <Send class="size-4" aria-hidden="true" /> Giao bài tập
+        </button>
       </EmptyState>
       <ul v-else class="divide-y divide-line">
         <li
@@ -155,11 +198,37 @@ const STATUS_CLASS = {
             </p>
             <p class="text-xs text-muted">Giao lúc {{ formatDateTime(assignment.createdAt) }}</p>
           </div>
-          <span class="self-start rounded-full px-2.5 py-1 text-xs font-medium sm:self-center" :class="STATUS_CLASS[assignment.status]">
-            {{ ASSIGNMENT_STATUS_LABEL[assignment.status] }}
-          </span>
+          <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+            <span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="STATUS_CLASS[assignment.status]">
+              {{ ASSIGNMENT_STATUS_LABEL[assignment.status] }}
+            </span>
+            <template v-if="assignment.status === 'active'">
+              <button type="button" class="btn-secondary px-3" @click="startEdit(assignment)">
+                <SlidersHorizontal class="size-4" aria-hidden="true" /> Sửa thông số
+              </button>
+              <button type="button" class="btn-secondary px-3 text-danger" @click="startCancel(assignment)">
+                <Ban class="size-4" aria-hidden="true" /> Hủy bài
+              </button>
+            </template>
+          </div>
         </li>
       </ul>
     </section>
+
+    <AssignExerciseDialog
+      v-model:open="assignOpen"
+      :patient="{ id: patient.data.value.id, name: patient.data.value.name, email: patient.data.value.email }"
+      @assigned="patient.reload"
+    />
+    <EditAssignmentDialog v-model:open="editOpen" :assignment="selected" @saved="patient.reload" />
+    <ConfirmDialog
+      v-model:open="cancelOpen"
+      title="Hủy bài tập đã giao?"
+      :message="`Bệnh nhân sẽ không còn thấy “${selected?.exerciseName}”. Các phiên đã tập và kết quả vẫn được giữ.`"
+      confirm-label="Hủy bài"
+      :busy="cancelBusy"
+      :error="cancelError"
+      @confirm="confirmCancel"
+    />
   </template>
 </template>

@@ -85,13 +85,13 @@ export const router = createRouter({
     {
       path: '/exercises/new',
       name: 'exercise-create',
-      component: placeholder,
+      component: () => import('./modules/exercises/ExerciseBuilderPage.vue'),
       meta: { roles: ['doctor'], title: 'Tạo bài tập', nav: 'exercises' },
     },
     {
       path: `/exercises/:exerciseId(${ID})/edit`,
       name: 'exercise-edit',
-      component: placeholder,
+      component: () => import('./modules/exercises/ExerciseBuilderPage.vue'),
       meta: { roles: ['doctor'], title: 'Sửa bài tập', nav: 'exercises' },
     },
     {
