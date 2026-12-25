@@ -1,6 +1,8 @@
 import { implement, os as baseOs, ORPCError } from '@orpc/server'
 import { contract, type User, type UserRole } from '@visionflow/shared'
 import type { Context } from 'hono'
+import { getUserById } from './modules/auth/auth.service'
+import { readSessionUserId } from './modules/auth/session'
 
 /**
  * `os.<module>.<endpoint>.handler(...)` implements a public endpoint of the shared contract.
@@ -8,10 +10,11 @@ import type { Context } from 'hono'
  */
 export const os = implement(contract).$context<{ hono: Context }>()
 
-// Issue #9: read and verify the login session from `hono` and return the user.
-async function getSessionUser(hono: Context): Promise<User | null> {
-  void hono
-  return null
+/** Reads and verifies the HttpOnly JWT session cookie, then loads the fresh user from MongoDB. */
+export async function getSessionUser(hono: Context | undefined): Promise<User | null> {
+  const userId = await readSessionUserId(hono)
+  if (!userId) return null
+  return getUserById(userId)
 }
 
 /** Rejects unauthenticated calls and attaches `context.user`. */
