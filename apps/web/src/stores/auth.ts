@@ -1,8 +1,9 @@
 import type { User, UserRole } from '@visionflow/shared'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { orpc } from '../lib/orpc'
 
-/** Who is logged in. Issue #9 fills it from auth.me; the app shell (#11) reads the role. */
+/** Holds the authenticated session user loaded from the HttpOnly cookie via `auth.me`. */
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const role = computed<UserRole | null>(() => user.value?.role ?? null)
@@ -10,26 +11,38 @@ export const useAuthStore = defineStore('auth', () => {
   let loaded: Promise<void> | null = null
 
   /**
-   * Called by the router before the first page, so a reload keeps the user logged in.
-   * Runs once; later calls reuse the same result.
+   * Called by the router before the first page so a reload keeps the user logged in.
+   * Reuses the settled check once loaded; resets on transient error so a later retry works.
    */
   function ensureLoaded() {
-    return (loaded ??= (async () => {
-      // Issue #9: user.value = await orpc.auth.me() (null when not logged in).
-      if (import.meta.env.DEV) user.value = (await import('./devUsers')).readDevUser()
-    })())
+    if (loaded) return loaded
+    loaded = orpc.auth
+      .me()
+      .then((me) => {
+        user.value = me
+      })
+      .catch(() => {
+        user.value = null
+        loaded = null
+      })
+    return loaded
+  }
+
+  async function login(email: string, password: string): Promise<User> {
+    const loggedIn = await orpc.auth.login({ email, password })
+    user.value = loggedIn
+    loaded = Promise.resolve()
+    return loggedIn
   }
 
   async function logout() {
-    // Issue #9: await orpc.auth.logout()
-    if (import.meta.env.DEV) (await import('./devUsers')).saveDevRole(null)
-    user.value = null
+    try {
+      await orpc.auth.logout()
+    } finally {
+      user.value = null
+      loaded = Promise.resolve()
+    }
   }
 
-  /** Development only, until #9: pretend to be logged in as a role to test each menu. */
-  async function devLoginAs(devRole: UserRole) {
-    if (import.meta.env.DEV) user.value = (await import('./devUsers')).saveDevRole(devRole)
-  }
-
-  return { user, role, ensureLoaded, logout, devLoginAs }
+  return { user, role, ensureLoaded, login, logout }
 })
