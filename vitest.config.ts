@@ -8,6 +8,7 @@ export default defineConfig({
     env: {
       MONGODB_URI: 'mongodb://127.0.0.1:27018/visionflow-test',
       REDIS_URL: 'redis://127.0.0.1:6380',
+      JWT_SECRET: 'visionflow-test-jwt-secret-must-be-32-chars',
     },
   },
 })
