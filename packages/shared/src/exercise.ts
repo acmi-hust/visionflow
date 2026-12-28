@@ -12,7 +12,7 @@ export type ExerciseType = z.infer<typeof exerciseTypeSchema>
  * | exerciseType     | measured value                       | enter   | exit    |
  * | ---------------- | ------------------------------------ | ------- | ------- |
  * | hand_open_close  | openness, 0 (fist) to 1 (open)       | >= 0.72 | <= 0.35 |
- * | thumb_opposition | thumb-to-fingertip distance / palm   | <= 0.25 | >= 0.40 |
+ * | thumb_opposition | thumb-to-fingertip distance / palm   | <= 0.30 | >= 0.45 |
  */
 export const evaluationRulesSchema = z.object({
   enterThreshold: z.number().min(0),

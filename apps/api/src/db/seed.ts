@@ -70,8 +70,8 @@ await seedDefaultExercise({
   name: 'Thumb Opposition',
   description: 'Touch your thumb to your index, middle, ring and little fingertips, in that order.',
   exerciseType: 'thumb_opposition',
-  // Starting values, to be tuned in issue #15.
-  evaluationRules: { enterThreshold: 0.25, exitThreshold: 0.4, minTrackingScore: 0.5 },
+  // Tuned on real hand landmarks in issue #15.
+  evaluationRules: { enterThreshold: 0.3, exitThreshold: 0.45, minTrackingScore: 0.5 },
 })
 
 console.log(`Seed done: ${await users.countDocuments()} users, ${await exercises.countDocuments()} exercises`)
