@@ -4,12 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/mediapipe-assets.ts",
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
+    "prebuild": "node scripts/mediapipe-assets.ts",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0",
     "@orpc/client": "^1.17.4",
     "@orpc/contract": "^1.17.4",
     "@visionflow/shared": "^0.1.0",

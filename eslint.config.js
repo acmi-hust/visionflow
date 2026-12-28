@@ -5,7 +5,8 @@ import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
   // benchmarks/ holds the Week 1 prototypes, which keep their own style.
-  { ignores: ['**/dist/', '**/node_modules/', 'benchmarks/'] },
+  // apps/web/public/mediapipe/ holds MediaPipe files copied by apps/web/scripts/mediapipe-assets.ts.
+  { ignores: ['**/dist/', '**/node_modules/', 'benchmarks/', 'apps/web/public/mediapipe/'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   pluginVue.configs['flat/essential'],
