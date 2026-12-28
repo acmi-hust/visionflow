@@ -124,8 +124,9 @@ export class ThumbOppositionEvaluator {
       this.contact = null
     } else if (touching && closest !== this.contact.finger && distances[this.contact.finger] > this.rules.enterThreshold) {
       // Slid onto another fingertip. While still within enterThreshold of the current one
-      // (the thumb covers two adjacent tips), the contact stays.
-      this.contact = { finger: closest, sinceMs: now, handled: false }
+      // (the thumb covers two adjacent tips), the contact stays. A slide before the thumb was
+      // ever seen away continues a contact that existed at (re)start, so it does not count either.
+      this.contact = { finger: closest, sinceMs: now, handled: !this.armed }
     }
 
     if (distances[closest] >= this.rules.exitThreshold) this.armed = true

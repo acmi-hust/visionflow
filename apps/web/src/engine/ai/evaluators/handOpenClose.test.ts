@@ -59,11 +59,26 @@ describe('HandOpenCloseEvaluator', () => {
     expect(results.slice(4, 8).map((r) => r.state)).not.toContain('closed')
   })
 
-  it('smooths out a single-frame fist', () => {
-    const results = run([...hold(open, 4), fist, ...hold(open, 4)])
+  it('smooths out a fist that lasts one 30 FPS frame', () => {
+    const results = feed(new HandOpenCloseEvaluator(rules), [...hold(open, 8), fist, ...hold(open, 8)], 30)
 
-    expect(results[4]!.state).toBe('partial')
+    expect(results[8]!.state).toBe('partial')
     expect(reps(results)).toEqual([])
+  })
+
+  it('counts the same reps at 10, 15 and 30 FPS', () => {
+    // 2 s per rep: open 0.8 s, close 0.4 s, open 0.4 s, half-open 0.4 s; poses at 30 FPS.
+    const cycle = [...hold(open, 24), ...hold(fist, 12), ...hold(open, 12), ...hold(syntheticHand({ curl: 55 }), 12)]
+    const frames30 = Array<TestFrame[]>(5).fill(cycle).flat()
+    for (const fps of [30, 15, 10]) {
+      const frames = frames30.filter((_, i) => i % (30 / fps) === 0)
+      expect(reps(feed(new HandOpenCloseEvaluator(rules), frames, fps))).toHaveLength(5)
+    }
+  })
+
+  it('reaches open on an opening that lasts two frames at 15 FPS', () => {
+    const results = run([...hold(open, 4), ...hold(fist, 4), ...hold(open, 2), ...hold(fist, 4)])
+    expect(reps(results)).toEqual([{ type: 'rep', repCount: 1 }])
   })
 
   it('does not count a close made while tracking was lost', () => {

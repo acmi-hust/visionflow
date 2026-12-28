@@ -110,6 +110,14 @@ describe('ThumbOppositionEvaluator', () => {
     expect(results.findIndex((r) => r.events.length > 0)).toBe(10)
   })
 
+  it('does not count a slide from a contact that exists when tracking starts', () => {
+    const between = towards('middle', 'index', 0.22)
+    const results = run([...hold(touch('index', 0.05), 6), ...hold(between, 3), ...hold(away, 3), ...hold(touch('index'), 3)])
+
+    expect(results[8]!.contact).toBe('middle')
+    expect(events(results)).toEqual([{ type: 'touch', finger: 'index', step: 1 }])
+  })
+
   it('works on a rotated hand', () => {
     const pose: HandPose = { rotate: [20, -30, 15] }
     const tilted = (f: Finger) => [...hold(touch(f, 0.1, pose), 3), ...hold(syntheticHand(pose), 3)]

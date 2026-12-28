@@ -19,8 +19,12 @@ export interface HandOpenCloseResult {
 }
 
 export interface HandOpenCloseOptions extends CommonOptions {
-  /** EMA weight of the newest frame. Default 0.55. */
-  smoothingAlpha?: number
+  /**
+   * Time constant of the openness smoothing, in ms. The weight of a new frame depends on the time
+   * since the previous one, so the count does not depend on the frame rate. Default 42: the same as
+   * the weight 0.55 per frame of PR #5 at 30 FPS.
+   */
+  smoothingMs?: number
 }
 
 /**
@@ -32,9 +36,10 @@ export interface HandOpenCloseOptions extends CommonOptions {
  */
 export class HandOpenCloseEvaluator {
   private readonly gate: TrackingGate
-  private readonly alpha: number
+  private readonly smoothingMs: number
   private readonly lostResetMs: number
   private smoothed: number | null = null
+  private smoothedAtMs = 0
   private phase: 'idle' | 'open' | 'closed' = 'idle'
   private repCount = 0
 
@@ -46,7 +51,7 @@ export class HandOpenCloseEvaluator {
       throw new Error('hand_open_close: enterThreshold must be greater than exitThreshold')
     }
     this.gate = new TrackingGate(rules.minTrackingScore, options)
-    this.alpha = options.smoothingAlpha ?? 0.55
+    this.smoothingMs = options.smoothingMs ?? 42
     this.lostResetMs = options.lostResetMs ?? 2000
   }
 
@@ -68,7 +73,10 @@ export class HandOpenCloseEvaluator {
     }
 
     const raw = rawOpenness(gate.points, gate.palm)
-    this.smoothed = this.smoothed === null ? raw : this.alpha * raw + (1 - this.alpha) * this.smoothed
+    const dt = Math.max(0, input.timestampMs - this.smoothedAtMs)
+    const alpha = 1 - Math.exp(-dt / this.smoothingMs)
+    this.smoothed = this.smoothed === null ? raw : alpha * raw + (1 - alpha) * this.smoothed
+    this.smoothedAtMs = input.timestampMs
     const openness = clamp(this.smoothed, 0, 1)
 
     let state: HandState = 'partial'
