@@ -12,3 +12,8 @@ Cách nối engine với Vue:
 - Engine tự vẽ lên `<canvas>` và báo kết quả qua callback.
 - Chỉ đưa vào `ref()` những giá trị nhỏ cần hiển thị, ví dụ số rep, và chỉ khi giá trị đó thay đổi.
 - Component gọi hàm dừng của engine trong `onUnmounted()` để tắt camera và worker.
+
+| Thư mục | Nội dung |
+| --- | --- |
+| `ai/` | #14, #15: MediaPipe trong Web Worker, chọn tay, evaluator, phản hồi (xem `ai/README.md`) |
+| `live/` | #16: camera và micro (`media.ts`), 4 chế độ hiển thị (`displayModes.ts`), tiến độ hiệp/lần (`sessionProgress.ts`), `resultMetrics` của phiên (`sessionMetrics.ts`) |

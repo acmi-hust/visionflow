@@ -101,12 +101,12 @@ export const router = createRouter({
       meta: { roles: ['patient'], title: 'Bài tập của tôi' },
     },
 
-    // Pre-session Setup and Live Studio (#16 decides the final routes)
+    // Pre-session Setup, then Live Studio, of one assignment: /sessions?assignmentId=…
     {
       path: '/sessions',
       name: 'session',
       component: () => import('./modules/sessions/SessionsPage.vue'),
-      meta: { title: 'Phiên tập' },
+      meta: { roles: ['patient'], layout: 'focus', nav: 'my-exercises', title: 'Phiên tập' },
     },
 
     // Privacy & personal data (BRD §3.5): consents and deleting session data. Temporary page.
