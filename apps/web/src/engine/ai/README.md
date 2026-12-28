@@ -88,6 +88,67 @@ Sau một khung đến trễ, lần gửi kế tiếp có thể chỉ cách 50 m
 
 Delegate GPU trên Chrome headless không có GPU thật (WebGL giả lập bằng CPU) cho inference khoảng 300 ms; số đo GPU trên thiết bị thật xem PR #6.
 
+### Kiểm tra
+
+Unit test, chạy từ thư mục gốc repo (`vitest.config.ts` ở gốc đặt biến môi trường):
+
+```bash
+npx vitest run apps/web/src/engine/ai    # engine, evaluator, chấm điểm: 9 file, 84 test
+```
+
+Chạy engine với camera trong trình duyệt, không cần API, database hay trang giao diện. Vite dev server cho import thẳng file nguồn:
+
+```bash
+npm run dev -w @visionflow/web           # lần đầu tải model MediaPipe, cần mạng
+```
+
+Mở `http://localhost:5173/login` trên Chrome, dán vào Console (F12):
+
+```js
+const { AiEngine } = await import('/src/engine/ai/AiEngine.ts')
+const { preloadAssets } = await import('/src/engine/ai/assets.ts')
+const { DEFAULT_RULES, feedbackFor } = await import('/src/engine/ai/evaluators/index.ts')
+await preloadAssets()
+
+const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true })
+video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
+document.body.append(video)
+await video.play()
+
+const engine = new AiEngine()
+engine.configure({ exerciseType: 'hand_open_close', rules: DEFAULT_RULES.hand_open_close, targetHand: 'right' })
+await engine.start(video)
+engine.onResult((r) => { if (r?.events.length) console.log(r.repCount, feedbackFor(r).text) })
+const timer = setInterval(() => console.log(engine.stats()), 3000)
+// dừng: clearInterval(timer); engine.stop(); video.srcObject.getTracks().forEach((t) => t.stop())
+```
+
+| Kiểm tra | Kết quả đúng |
+| --- | --- |
+| Nắm rồi mở tay phải | Console in số lần và "Hoàn thành lần N" |
+| Đưa tay ra khỏi khung | "Đưa bàn tay vào khung hình", không đếm |
+| `engine.stats()` | `aiFps` gần 15; `inferMsP50`, `droppedFrames`, `delegate` thực tế |
+| `engine.sampleForRender()` | Landmark đã làm mượt của từng tay đang thấy |
+| `exerciseType: 'thumb_opposition'` với `DEFAULT_RULES.thumb_opposition` | Đếm chạm ngón theo thứ tự trỏ → giữa → áp út → út |
+| `targetHand: 'left'`; `start(video, { delegate: 'GPU' })` | Đếm tay trái; chạy GPU (không khởi động được thì `delegate` về `CPU`) |
+
+Thay webcam bằng video thật để có kết quả lặp lại được: Chrome phát một file MJPEG làm camera. Clip tay phải từ video Mendeley `19 3.5HM-2Rys9S.MP4` (nguồn: `testing/fixtures/README.md`):
+
+```bash
+ffmpeg -i "19 3.5HM-2Rys9S.MP4" -t 11.8 -vf "crop=480:660:535:0" -q:v 3 pd19r.mjpeg
+google-chrome --use-fake-device-for-media-stream --use-fake-ui-for-media-stream \
+              --use-file-for-fake-video-capture="$PWD/pd19r.mjpeg" http://localhost:5173/login
+```
+
+Chrome headless, Linux, CPU, đoạn lệnh trên với clip này, 2 lần chạy:
+
+| Lần | `initMs` | `aiFps` | `inferMsP50` | Số lần sau một lượt clip |
+| --- | --- | --- | --- | --- |
+| 1 | 142 ms | 14.5–15.1 | 39.9–43.2 ms | 22 |
+| 2 | 140 ms | 13.4–14.8 | 38.9–42.9 ms | 20 |
+
+Evaluator đếm 22 lần trên clip này khi nhận đủ 30 FPS (mục Quy tắc đếm). Chrome phát clip lặp vòng; ở điểm nối, cổ tay nhảy vị trí nên engine dừng đếm một frame ("Giữ bàn tay ổn định") rồi đếm tiếp.
+
 ## Evaluator
 
 
