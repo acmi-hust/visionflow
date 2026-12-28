@@ -74,6 +74,7 @@ export const PAGE_DESCRIPTION: Record<string, string> = {
   'exercise-create': 'Tạo bài tập mới với video hướng dẫn và thông số đánh giá',
   'exercise-edit': 'Cập nhật nội dung, video hướng dẫn và thông số bài tập',
   'my-exercises': 'Bài tập bác sĩ đã giao cho bạn',
+  session: 'Kiểm tra camera, micro và tập theo hướng dẫn trên màn hình',
   'session-history': 'Các phiên tập đã thực hiện và kết quả',
   analytics: 'Thống kê và biểu đồ tiến độ tập luyện của bệnh nhân',
   privacy: 'Quản lý sự đồng ý chia sẻ, lưu trữ và xóa dữ liệu tập luyện',
